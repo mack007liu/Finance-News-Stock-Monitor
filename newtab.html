@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>New Tab</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <h1>Finance News & Stock Monitor</h1>
+  <div id="content">
+    <div id="market-alerts-container">
+      <h2>Market Alerts</h2>
+      <ul id="market-alerts"></ul>
+    </div>
+    <div id="news-container">
+      <h2>Reuters Finance News</h2>
+      <ul id="reuters-news"></ul>
+      <h2>Federal Reserve Rate Decision</h2>
+      <p id="fed-decision"></p>
+      <h2>US Stock Related News</h2>
+      <ul id="us-stock-news"></ul>
+    </div>
+    <div id="stock-monitor">
+      <h2>Stock Monitor</h2>
+      <input type="text" id="stock-symbol" placeholder="Ticker">
+      <input type="number" id="upper-threshold" placeholder="Upper threshold (%)">
+      <input type="number" id="lower-threshold" placeholder="Lower threshold (%)">
+      <button id="add-stock">Add Monitor</button>
+      <ul id="monitored-stocks"></ul>
+    </div>
+    <div id="investment-rules"></div>
+  </div>
+  <script src="newtab.js"></script>
+</body>
+</html>

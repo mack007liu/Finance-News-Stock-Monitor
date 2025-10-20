@@ -1,0 +1,294 @@
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 20px;
+  background-color: #f0f4f8;
+  color: #333;
+}
+
+h1 {
+  color: #2c3e50;
+  text-align: center;
+  margin-bottom: 30px;
+  font-size: 2.5em;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.1);
+}
+
+h2 {
+  color: #34495e;
+  border-bottom: 2px solid #3498db;
+  padding-bottom: 10px;
+  margin-top: 30px;
+}
+
+#content {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+}
+
+#news-container, #stock-monitor, #investment-rules {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+}
+
+#news-container:hover, #stock-monitor:hover, #investment-rules:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+}
+
+ul {
+  list-style-type: none;
+  padding: 0;
+}
+
+li {
+  margin-bottom: 15px;
+  padding: 10px;
+  background-color: #f8f9fa;
+  border-radius: 5px;
+  transition: background-color 0.3s ease;
+}
+
+li:hover {
+  background-color: #e9ecef;
+}
+
+a {
+  color: #3498db;
+  text-decoration: none;
+  transition: color 0.3s ease;
+}
+
+a:hover {
+  color: #2980b9;
+  text-decoration: underline;
+}
+
+input, button {
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid #bdc3c7;
+  border-radius: 5px;
+  font-size: 16px;
+}
+
+input:focus {
+  outline: none;
+  border-color: #3498db;
+  box-shadow: 0 0 5px rgba(52, 152, 219, 0.5);
+}
+
+button {
+  background-color: #2ecc71;
+  border: none;
+  color: white;
+  padding: 12px 24px;
+  text-align: center;
+  text-decoration: none;
+  display: inline-block;
+  font-size: 16px;
+  margin: 4px 2px;
+  cursor: pointer;
+  border-radius: 5px;
+  transition: background-color 0.3s ease;
+}
+
+button:hover {
+  background-color: #27ae60;
+}
+
+#investment-rules li {
+  background-color: #e8f6f3;
+  padding: 15px;
+  border-radius: 5px;
+  margin-bottom: 10px;
+  border-left: 4px solid #1abc9c;
+  transition: all 0.3s ease;
+}
+
+#investment-rules li:hover {
+  background-color: #d1f2eb;
+  transform: translateX(5px);
+}
+
+#investment-rules li strong {
+  color: #16a085;
+}
+
+@media (max-width: 768px) {
+  body {
+    padding: 15px;
+  }
+  
+  h1 {
+    font-size: 2em;
+  }
+  
+  #news-container, #stock-monitor, #investment-rules {
+    padding: 20px;
+  }
+}
+
+#fed-decision {
+  font-size: 1.2em;
+  font-weight: bold;
+  color: #e74c3c;
+  text-align: center;
+  padding: 15px;
+  background-color: #fdf2f0;
+  border-radius: 5px;
+  margin-top: 20px;
+}
+
+#monitored-stocks li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 15px;
+  background-color: #f0f8ff;
+  border-left: 4px solid #3498db;
+}
+
+#monitored-stocks li:hover {
+  background-color: #e6f3ff;
+}
+
+#fundamentals-container {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+}
+
+#fundamentals-container:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+}
+
+#fundamentals-list li {
+  display: flex;
+  flex-direction: column;
+  padding: 15px;
+  background-color: #f0f8ff;
+  border-left: 4px solid #3498db;
+  margin-bottom: 10px;
+}
+
+#fundamentals-list li:hover {
+  background-color: #e6f3ff;
+}
+
+#fundamentals-list li strong {
+  color: #2c3e50;
+  font-size: 1.1em;
+  margin-bottom: 5px;
+}
+
+#chat-messages {
+  height: 300px;
+  overflow-y: auto;
+  border: 1px solid #ccc;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+#chat-input {
+  width: 80%;
+  padding: 5px;
+}
+
+#send-chat {
+  width: 18%;
+  padding: 5px;
+}
+
+/* ... 保留之前的样式 ... */
+
+#risk-alerts {
+  background-color: #fff3cd;
+  border: 1px solid #ffeeba;
+  border-radius: 8px;
+  padding: 15px;
+  margin-top: 20px;
+}
+
+#risk-alerts h2 {
+  color: #856404;
+  margin-top: 0;
+}
+
+#risk-alerts ul {
+  list-style-type: none;
+  padding: 0;
+}
+
+#risk-alerts li {
+  background-color: #fff;
+  border-left: 4px solid #ffc107;
+  padding: 10px;
+  margin-bottom: 10px;
+  transition: all 0.3s ease;
+}
+
+#risk-alerts li:hover {
+  background-color: #fffbf0;
+  transform: translateX(5px);
+}
+
+/* ... 新增市场告警样式 ... */
+
+#market-alerts-container {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+}
+
+#market-alerts-container:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+}
+
+#market-alerts li {
+  padding: 15px;
+  margin-bottom: 10px;
+  border-radius: 5px;
+  font-weight: bold;
+}
+
+#market-alerts .alert-up {
+  background-color: #d4edda;
+  color: #155724;
+  border-left: 4px solid #28a745;
+}
+
+#market-alerts .alert-down {
+  background-color: #f8d7da;
+  color: #721c24;
+  border-left: 4px solid #dc3545;
+}
+
+#market-alerts .alert-high {
+  background-color: #fff3cd;
+  color: #856404;
+  border-left: 4px solid #ffc107;
+}
+
+#market-alerts .alert-normal {
+  background-color: #e9ecef;
+  color: #495057;
+  border-left: 4px solid #6c757d;
+}
+
+#market-alerts .alert-error {
+  background-color: #f8d7da;
+  color: #721c24;
+  border-left: 4px solid #dc3545;
+}

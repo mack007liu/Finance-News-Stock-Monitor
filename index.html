@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Finance News & Stock Monitor - Demo</title>
+  <link rel="stylesheet" href="styles.css">
+  <style>
+    .demo-banner {
+      background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+      color: white;
+      padding: 20px;
+      text-align: center;
+      margin-bottom: 20px;
+      border-radius: 10px;
+    }
+    .demo-banner h1 {
+      margin: 0;
+      font-size: 2.5em;
+    }
+    .demo-banner p {
+      margin: 10px 0 0 0;
+      opacity: 0.9;
+    }
+    .install-section {
+      background: #f8f9fa;
+      padding: 20px;
+      border-radius: 10px;
+      margin-bottom: 20px;
+      border-left: 4px solid #28a745;
+    }
+    .install-steps {
+      list-style: none;
+      padding: 0;
+    }
+    .install-steps li {
+      padding: 10px 0;
+      border-bottom: 1px solid #dee2e6;
+    }
+    .install-steps li:last-child {
+      border-bottom: none;
+    }
+    .step-number {
+      background: #007bff;
+      color: white;
+      border-radius: 50%;
+      width: 25px;
+      height: 25px;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      margin-right: 10px;
+      font-weight: bold;
+    }
+    .api-key-input {
+      width: 100%;
+      padding: 10px;
+      border: 1px solid #ddd;
+      border-radius: 5px;
+      margin: 10px 0;
+    }
+    .save-key-btn {
+      background: #28a745;
+      color: white;
+      border: none;
+      padding: 10px 20px;
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .save-key-btn:hover {
+      background: #218838;
+    }
+  </style>
+</head>
+<body>
+  <div class="demo-banner">
+    <h1>Finance News & Stock Monitor</h1>
+    <p>Chrome Extension Demo - Real-time Financial Data & AI Assistant</p>
+  </div>
+
+  <div class="install-section">
+    <h2>🚀 How to Install & Use</h2>
+    <ol class="install-steps">
+      <li>
+        <span class="step-number">1</span>
+        Download the extension files from this repository
+      </li>
+      <li>
+        <span class="step-number">2</span>
+        Open Chrome and go to <code>chrome://extensions/</code>
+      </li>
+      <li>
+        <span class="step-number">3</span>
+        Enable "Developer mode" in the top right corner
+      </li>
+      <li>
+        <span class="step-number">4</span>
+        Click "Load unpacked" and select the extension folder
+      </li>
+      <li>
+        <span class="step-number">5</span>
+        Open a new tab to see the extension in action!
+      </li>
+    </ol>
+  </div>
+
+  <div class="install-section">
+    <h2>🔑 API Key Setup (Optional)</h2>
+    <p>For the AI Finance Assistant, you can add your Google Gemini API key:</p>
+    <input type="text" id="gemini-api-key" class="api-key-input" placeholder="Enter your Gemini API key (optional)">
+    <button class="save-key-btn" onclick="saveApiKey()">Save API Key</button>
+    <p><small>Get your free API key at <a href="https://makersuite.google.com/app/apikey" target="_blank">Google AI Studio</a></small></p>
+  </div>
+
+  <div id="content">
+    <div id="market-alerts-container">
+      <h2>Market Alerts</h2>
+      <ul id="market-alerts"></ul>
+    </div>
+    <div id="news-container">
+      <h2>Reuters Finance News</h2>
+      <ul id="reuters-news"></ul>
+      <h2>Federal Reserve Rate Decision</h2>
+      <p id="fed-decision"></p>
+      <h2>US Stock Related News</h2>
+      <ul id="us-stock-news"></ul>
+    </div>
+    <div id="stock-monitor">
+      <h2>Stock Monitor</h2>
+      <input type="text" id="stock-symbol" placeholder="Ticker">
+      <input type="number" id="upper-threshold" placeholder="Upper threshold (%)">
+      <input type="number" id="lower-threshold" placeholder="Lower threshold (%)">
+      <button id="add-stock">Add Monitor</button>
+      <ul id="monitored-stocks"></ul>
+    </div>
+    <div id="investment-rules"></div>
+  </div>
+
+  <script src="newtab.js"></script>
+  <script>
+    // Save API key to localStorage for demo purposes
+    function saveApiKey() {
+      const apiKey = document.getElementById('gemini-api-key').value;
+      if (apiKey) {
+        localStorage.setItem('gemini_api_key', apiKey);
+        alert('API key saved! The AI assistant will now work.');
+      } else {
+        alert('Please enter a valid API key.');
+      }
+    }
+
+    // Load saved API key
+    window.addEventListener('load', function() {
+      const savedKey = localStorage.getItem('gemini_api_key');
+      if (savedKey) {
+        document.getElementById('gemini-api-key').value = savedKey;
+      }
+    });
+
+    // Override the API key in the chat function
+    const originalChatFunction = window.chatWithFinanceGemini;
+    if (originalChatFunction) {
+      window.chatWithFinanceGemini = async function(userInput) {
+        const savedKey = localStorage.getItem('gemini_api_key');
+        if (!savedKey) {
+          return "Please add your Gemini API key above to use the AI assistant.";
+        }
+        
+        const API_URL = 'https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key=' + encodeURIComponent(savedKey);
+        
+        try {
+          console.log('Sending request to Gemini API...');
+          const response = await fetch(API_URL, {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              contents: [
+                {
+                  role: 'user',
+                  parts: [
+                    { text: `You are a professional English finance assistant. Answer clearly and concisely. Question: ${userInput}` }
+                  ]
+                }
+              ]
+            })
+          });
+
+          if (!response.ok) {
+            throw new Error(`HTTP error! status: ${response.status}`);
+          }
+
+          const data = await response.json();
+          console.log('Received data from Gemini:', data);
+
+          const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+          if (text) {
+            return text.trim();
+          }
+          console.error('Unexpected Gemini API response format:', data);
+          throw new Error('Unexpected API response format');
+        } catch (error) {
+          console.error('AI chat failed:', error);
+          return fallbackResponse(userInput);
+        }
+      };
+    }
+  </script>
+</body>
+</html>

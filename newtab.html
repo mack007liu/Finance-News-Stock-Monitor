@@ -13,6 +13,29 @@
       <h2>Market Alerts</h2>
       <ul id="market-alerts"></ul>
     </div>
+    <div id="crypto-prices-container">
+      <h2>Cryptocurrency Prices</h2>
+      <div id="crypto-prices">
+        <div class="crypto-item" id="btc-price">
+          <div class="crypto-header">
+            <span class="crypto-symbol">₿ BTC</span>
+            <span class="crypto-name">Bitcoin</span>
+          </div>
+          <div class="crypto-price" id="btc-current-price">Loading...</div>
+          <div class="crypto-change" id="btc-change">-</div>
+          <div class="crypto-update-time" id="btc-update-time">-</div>
+        </div>
+        <div class="crypto-item" id="eth-price">
+          <div class="crypto-header">
+            <span class="crypto-symbol">Ξ ETH</span>
+            <span class="crypto-name">Ethereum</span>
+          </div>
+          <div class="crypto-price" id="eth-current-price">Loading...</div>
+          <div class="crypto-change" id="eth-change">-</div>
+          <div class="crypto-update-time" id="eth-update-time">-</div>
+        </div>
+      </div>
+    </div>
     <div id="news-container">
       <h2>Reuters Finance News</h2>
       <ul id="reuters-news"></ul>
@@ -24,9 +47,11 @@
     <div id="stock-monitor">
       <h2>Stock Monitor</h2>
       <input type="text" id="stock-symbol" placeholder="Ticker">
+      <input type="number" id="cost-price" placeholder="Cost Price ($)" step="0.01">
       <input type="number" id="upper-threshold" placeholder="Upper threshold (%)">
       <input type="number" id="lower-threshold" placeholder="Lower threshold (%)">
       <button id="add-stock">Add Monitor</button>
+      <button id="refresh-prices" style="margin-left: 10px; background-color: #3498db;">Refresh Prices</button>
       <ul id="monitored-stocks"></ul>
     </div>
     <div id="investment-rules"></div>

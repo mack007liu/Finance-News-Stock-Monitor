@@ -292,3 +292,232 @@ button:hover {
   color: #721c24;
   border-left: 4px solid #dc3545;
 }
+
+/* 实时股票价格样式 */
+#current-price-* {
+  transition: all 0.3s ease;
+}
+
+.price-update {
+  animation: priceUpdate 0.5s ease-in-out;
+}
+
+@keyframes priceUpdate {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.05); background-color: #d4edda; }
+  100% { transform: scale(1); }
+}
+
+.price-increase {
+  color: #27ae60 !important;
+  font-weight: bold;
+}
+
+.price-decrease {
+  color: #e74c3c !important;
+  font-weight: bold;
+}
+
+/* 市场状态指示器 */
+#market-status {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  padding: 10px 15px;
+  color: white;
+  border-radius: 5px;
+  font-weight: bold;
+  z-index: 1000;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+  transition: all 0.3s ease;
+}
+
+#market-status.market-open {
+  background-color: #27ae60;
+}
+
+#market-status.market-closed {
+  background-color: #e74c3c;
+}
+
+/* 股票监控项实时更新样式 */
+.stock-item {
+  transition: all 0.3s ease;
+}
+
+.stock-item.updating {
+  background-color: #e8f4fd !important;
+  border-left: 4px solid #3498db !important;
+}
+
+/* 价格变化指示器 */
+.price-change-indicator {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 0.9em;
+  font-weight: bold;
+}
+
+.price-change-indicator.positive {
+  color: #27ae60;
+}
+
+.price-change-indicator.negative {
+  color: #e74c3c;
+}
+
+/* 成本价格和盈亏显示样式 */
+#cost-price {
+  width: 150px;
+  margin-right: 10px;
+}
+
+.profit-positive {
+  color: #27ae60 !important;
+  font-weight: bold;
+}
+
+.profit-negative {
+  color: #e74c3c !important;
+  font-weight: bold;
+}
+
+.profit-neutral {
+  color: #7f8c8d !important;
+  font-weight: bold;
+}
+
+/* 股票监控项盈亏显示 */
+#monitored-stocks li {
+  position: relative;
+}
+
+#monitored-stocks li.profit-positive {
+  border-left: 4px solid #27ae60 !important;
+  background-color: #d4edda !important;
+}
+
+#monitored-stocks li.profit-negative {
+  border-left: 4px solid #e74c3c !important;
+  background-color: #f8d7da !important;
+}
+
+#monitored-stocks li.profit-neutral {
+  border-left: 4px solid #6c757d !important;
+  background-color: #e9ecef !important;
+}
+
+/* 加密货币价格样式 */
+#crypto-prices-container {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+  margin-bottom: 30px;
+}
+
+#crypto-prices-container:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+}
+
+#crypto-prices {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.crypto-item {
+  flex: 1;
+  min-width: 200px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  padding: 20px;
+  border-radius: 12px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+  position: relative;
+  overflow: hidden;
+}
+
+.crypto-item:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 25px rgba(0,0,0,0.15);
+}
+
+.crypto-item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(45deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0) 100%);
+  pointer-events: none;
+}
+
+.crypto-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 15px;
+}
+
+.crypto-symbol {
+  font-size: 1.5em;
+  font-weight: bold;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+}
+
+.crypto-name {
+  font-size: 0.9em;
+  opacity: 0.9;
+}
+
+.crypto-price {
+  font-size: 2em;
+  font-weight: bold;
+  margin-bottom: 8px;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+}
+
+.crypto-change {
+  font-size: 1.1em;
+  font-weight: bold;
+  margin-bottom: 5px;
+}
+
+.crypto-change.positive {
+  color: #2ecc71;
+}
+
+.crypto-change.negative {
+  color: #e74c3c;
+}
+
+.crypto-update-time {
+  font-size: 0.8em;
+  opacity: 0.8;
+}
+
+/* BTC特殊样式 */
+#btc-price {
+  background: linear-gradient(135deg, #f7931a 0%, #ff6b35 100%);
+}
+
+/* ETH特殊样式 */
+#eth-price {
+  background: linear-gradient(135deg, #627eea 0%, #4f46e5 100%);
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+  #crypto-prices {
+    flex-direction: column;
+  }
+  
+  .crypto-item {
+    min-width: 100%;
+  }
+}

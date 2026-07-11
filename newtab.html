@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>美股纪律执行器</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <h1>美股纪律执行器</h1>
+  <p class="app-subtitle">先计划 → 预检门禁 → 再落账。本地手动记账，非券商同步。</p>
+  <div id="license-bar" class="license-bar"></div>
+  <div id="content">
+    <div id="discipline-container"></div>
+
+    <details id="stock-monitor" class="secondary-fold">
+      <summary>价格监控（辅助）</summary>
+      <p class="secondary-fold-hint">Free 最多监控 3 只（手动添加与落账自动加入均计入）。已满时请删除或升级 Pro。</p>
+      <input type="text" id="stock-symbol" placeholder="代码，如 AAPL">
+      <input type="number" id="cost-price" placeholder="成本价 ($)" step="0.01">
+      <input type="number" id="upper-threshold" placeholder="上涨提醒 (%)" value="5">
+      <input type="number" id="lower-threshold" placeholder="下跌提醒 (%)" value="5">
+      <button id="add-stock">添加监控</button>
+      <button id="refresh-prices" style="margin-left: 10px; background-color: #3498db;">刷新价格</button>
+      <ul id="monitored-stocks"></ul>
+    </details>
+  </div>
+  <script src="license.js"></script>
+  <script src="aiAssistant.js"></script>
+  <script src="newtab.js"></script>
+  <script src="disciplineTime.js"></script>
+  <script src="disciplineEngine.js"></script>
+  <script src="discipline.js"></script>
+</body>
+</html>

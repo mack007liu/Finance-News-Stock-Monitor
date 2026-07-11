@@ -1,0 +1,1551 @@
+body {
+  font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+  max-width: 900px;
+  margin: 0 auto;
+  padding: 20px;
+  background-color: #f0f4f8;
+  color: #333;
+}
+
+h1 {
+  color: #2c3e50;
+  text-align: center;
+  margin-bottom: 8px;
+  font-size: 2.5em;
+  text-shadow: 1px 1px 2px rgba(0,0,0,0.1);
+}
+
+.app-subtitle {
+  text-align: center;
+  color: #5d6d7e;
+  margin: 0 0 24px;
+  font-size: 0.95em;
+  line-height: 1.45;
+}
+
+h2 {
+  color: #34495e;
+  border-bottom: 2px solid #3498db;
+  padding-bottom: 10px;
+  margin-top: 30px;
+}
+
+#content {
+  display: flex;
+  flex-direction: column;
+  gap: 30px;
+}
+
+#discipline-container {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+}
+
+#stock-monitor.secondary-fold,
+details.secondary-fold {
+  background-color: #fff;
+  padding: 16px 20px;
+  border-radius: 8px;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.06);
+  border: 1px solid #e8eef3;
+}
+
+.secondary-fold > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #34495e;
+  list-style: none;
+  outline: none;
+}
+
+.secondary-fold > summary::-webkit-details-marker {
+  display: none;
+}
+
+.secondary-fold > summary::before {
+  content: '▸ ';
+  color: #7f8c8d;
+}
+
+.secondary-fold[open] > summary::before {
+  content: '▾ ';
+}
+
+.secondary-fold-hint {
+  color: #7f8c8d;
+  font-size: 0.9em;
+  margin: 10px 0 14px;
+}
+
+#news-container, #stock-monitor:not(.secondary-fold), #discipline-container {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+}
+
+#news-container:hover, #stock-monitor:not(.secondary-fold):hover {
+  transform: translateY(-5px);
+  box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+}
+
+ul {
+  list-style-type: none;
+  padding: 0;
+}
+
+li {
+  margin-bottom: 15px;
+  padding: 10px;
+  background-color: #f8f9fa;
+  border-radius: 5px;
+  transition: background-color 0.3s ease;
+}
+
+li:hover {
+  background-color: #e9ecef;
+}
+
+a {
+  color: #3498db;
+  text-decoration: none;
+  transition: color 0.3s ease;
+}
+
+a:hover {
+  color: #2980b9;
+  text-decoration: underline;
+}
+
+input, button {
+  margin: 10px 0;
+  padding: 10px;
+  border: 1px solid #bdc3c7;
+  border-radius: 5px;
+  font-size: 16px;
+}
+
+input:focus {
+  outline: none;
+  border-color: #3498db;
+  box-shadow: 0 0 5px rgba(52, 152, 219, 0.5);
+}
+
+button {
+  background-color: #2ecc71;
+  border: none;
+  color: white;
+  padding: 12px 24px;
+  text-align: center;
+  text-decoration: none;
+  display: inline-block;
+  font-size: 16px;
+  margin: 4px 2px;
+  cursor: pointer;
+  border-radius: 5px;
+  transition: background-color 0.3s ease;
+}
+
+button:hover {
+  background-color: #27ae60;
+}
+
+@media (max-width: 768px) {
+  body {
+    padding: 15px;
+  }
+  
+  h1 {
+    font-size: 2em;
+  }
+  
+  #news-container, #stock-monitor, #discipline-container {
+    padding: 20px;
+  }
+}
+
+#fed-decision {
+  font-size: 1.2em;
+  font-weight: bold;
+  color: #e74c3c;
+  text-align: center;
+  padding: 15px;
+  background-color: #fdf2f0;
+  border-radius: 5px;
+  margin-top: 20px;
+}
+
+#monitored-stocks li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 15px;
+  background-color: #f0f8ff;
+  border-left: 4px solid #3498db;
+}
+
+#monitored-stocks li:hover {
+  background-color: #e6f3ff;
+}
+
+#fundamentals-container {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+}
+
+#fundamentals-container:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+}
+
+#fundamentals-list li {
+  display: flex;
+  flex-direction: column;
+  padding: 15px;
+  background-color: #f0f8ff;
+  border-left: 4px solid #3498db;
+  margin-bottom: 10px;
+}
+
+#fundamentals-list li:hover {
+  background-color: #e6f3ff;
+}
+
+#fundamentals-list li strong {
+  color: #2c3e50;
+  font-size: 1.1em;
+  margin-bottom: 5px;
+}
+
+#chat-messages {
+  height: 300px;
+  overflow-y: auto;
+  border: 1px solid #ccc;
+  padding: 10px;
+  margin-bottom: 10px;
+}
+
+#chat-input {
+  width: 80%;
+  padding: 5px;
+}
+
+#send-chat {
+  width: 18%;
+  padding: 5px;
+}
+
+/* ... 保留之前的样式 ... */
+
+#risk-alerts {
+  background-color: #fff3cd;
+  border: 1px solid #ffeeba;
+  border-radius: 8px;
+  padding: 15px;
+  margin-top: 20px;
+}
+
+#risk-alerts h2 {
+  color: #856404;
+  margin-top: 0;
+}
+
+#risk-alerts ul {
+  list-style-type: none;
+  padding: 0;
+}
+
+#risk-alerts li {
+  background-color: #fff;
+  border-left: 4px solid #ffc107;
+  padding: 10px;
+  margin-bottom: 10px;
+  transition: all 0.3s ease;
+}
+
+#risk-alerts li:hover {
+  background-color: #fffbf0;
+  transform: translateX(5px);
+}
+
+/* ... 新增市场告警样式 ... */
+
+#market-alerts-container {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+}
+
+#market-alerts-container:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+}
+
+#market-alerts li {
+  padding: 15px;
+  margin-bottom: 10px;
+  border-radius: 5px;
+  font-weight: bold;
+}
+
+#market-alerts .alert-up {
+  background-color: #d4edda;
+  color: #155724;
+  border-left: 4px solid #28a745;
+}
+
+#market-alerts .alert-down {
+  background-color: #f8d7da;
+  color: #721c24;
+  border-left: 4px solid #dc3545;
+}
+
+#market-alerts .alert-high {
+  background-color: #fff3cd;
+  color: #856404;
+  border-left: 4px solid #ffc107;
+}
+
+#market-alerts .alert-normal {
+  background-color: #e9ecef;
+  color: #495057;
+  border-left: 4px solid #6c757d;
+}
+
+#market-alerts .alert-error {
+  background-color: #f8d7da;
+  color: #721c24;
+  border-left: 4px solid #dc3545;
+}
+
+/* 实时股票价格样式 */
+#current-price-* {
+  transition: all 0.3s ease;
+}
+
+.price-update {
+  animation: priceUpdate 0.5s ease-in-out;
+}
+
+@keyframes priceUpdate {
+  0% { transform: scale(1); }
+  50% { transform: scale(1.05); background-color: #d4edda; }
+  100% { transform: scale(1); }
+}
+
+.price-increase {
+  color: #27ae60 !important;
+  font-weight: bold;
+}
+
+.price-decrease {
+  color: #e74c3c !important;
+  font-weight: bold;
+}
+
+/* 市场状态指示器 */
+#market-status {
+  position: fixed;
+  top: 10px;
+  right: 10px;
+  padding: 10px 15px;
+  color: white;
+  border-radius: 5px;
+  font-weight: bold;
+  z-index: 1000;
+  box-shadow: 0 2px 5px rgba(0,0,0,0.2);
+  transition: all 0.3s ease;
+}
+
+#market-status.market-open {
+  background-color: #27ae60;
+}
+
+#market-status.market-closed {
+  background-color: #e74c3c;
+}
+
+/* 股票监控项实时更新样式 */
+.stock-item {
+  transition: all 0.3s ease;
+}
+
+.stock-item.updating {
+  background-color: #e8f4fd !important;
+  border-left: 4px solid #3498db !important;
+}
+
+/* 价格变化指示器 */
+.price-change-indicator {
+  display: inline-block;
+  margin-left: 5px;
+  font-size: 0.9em;
+  font-weight: bold;
+}
+
+.price-change-indicator.positive {
+  color: #27ae60;
+}
+
+.price-change-indicator.negative {
+  color: #e74c3c;
+}
+
+/* 成本价格和盈亏显示样式 */
+#cost-price {
+  width: 150px;
+  margin-right: 10px;
+}
+
+.profit-positive {
+  color: #27ae60 !important;
+  font-weight: bold;
+}
+
+.profit-negative {
+  color: #e74c3c !important;
+  font-weight: bold;
+}
+
+.profit-neutral {
+  color: #7f8c8d !important;
+  font-weight: bold;
+}
+
+/* 股票监控项盈亏显示 */
+#monitored-stocks li {
+  position: relative;
+}
+
+#monitored-stocks li.profit-positive {
+  border-left: 4px solid #27ae60 !important;
+  background-color: #d4edda !important;
+}
+
+#monitored-stocks li.profit-negative {
+  border-left: 4px solid #e74c3c !important;
+  background-color: #f8d7da !important;
+}
+
+#monitored-stocks li.profit-neutral {
+  border-left: 4px solid #6c757d !important;
+  background-color: #e9ecef !important;
+}
+
+/* 加密货币价格样式 */
+#crypto-prices-container {
+  background-color: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+  margin-bottom: 30px;
+}
+
+#crypto-prices-container:hover {
+  transform: translateY(-5px);
+  box-shadow: 0 6px 12px rgba(0,0,0,0.15);
+}
+
+#crypto-prices {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+
+.crypto-item {
+  flex: 1;
+  min-width: 200px;
+  background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+  color: white;
+  padding: 20px;
+  border-radius: 12px;
+  box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+  transition: all 0.3s ease;
+  position: relative;
+  overflow: hidden;
+}
+
+.crypto-item:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 25px rgba(0,0,0,0.15);
+}
+
+.crypto-item::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  background: linear-gradient(45deg, rgba(255,255,255,0.1) 0%, rgba(255,255,255,0) 100%);
+  pointer-events: none;
+}
+
+.crypto-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 15px;
+}
+
+.crypto-symbol {
+  font-size: 1.5em;
+  font-weight: bold;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+}
+
+.crypto-name {
+  font-size: 0.9em;
+  opacity: 0.9;
+}
+
+.crypto-price {
+  font-size: 2em;
+  font-weight: bold;
+  margin-bottom: 8px;
+  text-shadow: 0 2px 4px rgba(0,0,0,0.3);
+}
+
+.crypto-change {
+  font-size: 1.1em;
+  font-weight: bold;
+  margin-bottom: 5px;
+}
+
+.crypto-change.positive {
+  color: #2ecc71;
+}
+
+.crypto-change.negative {
+  color: #e74c3c;
+}
+
+.crypto-update-time {
+  font-size: 0.8em;
+  opacity: 0.8;
+}
+
+/* BTC特殊样式 */
+#btc-price {
+  background: linear-gradient(135deg, #f7931a 0%, #ff6b35 100%);
+}
+
+/* ETH特殊样式 */
+#eth-price {
+  background: linear-gradient(135deg, #627eea 0%, #4f46e5 100%);
+}
+
+/* 响应式设计 */
+@media (max-width: 768px) {
+  #crypto-prices {
+    flex-direction: column;
+  }
+  
+  .crypto-item {
+    min-width: 100%;
+  }
+}
+
+/* ========== 交易纪律检测 ========== */
+#discipline-container h3 {
+  color: #34495e;
+  margin-top: 24px;
+  margin-bottom: 10px;
+  font-size: 1.1em;
+  border-bottom: 1px solid #e9ecef;
+  padding-bottom: 6px;
+}
+
+.discipline-fold {
+  margin-top: 14px;
+  border: 1px solid #e9ecef;
+  border-radius: 5px;
+  background-color: #fafbfc;
+}
+
+.discipline-fold summary {
+  cursor: pointer;
+  padding: 12px 14px;
+  font-weight: 600;
+  color: #34495e;
+  list-style: none;
+  user-select: none;
+}
+
+.discipline-fold summary::-webkit-details-marker {
+  display: none;
+}
+
+.discipline-fold summary::before {
+  content: '▸ ';
+  color: #3498db;
+}
+
+.discipline-fold[open] summary::before {
+  content: '▾ ';
+}
+
+.discipline-fold summary:hover {
+  background-color: #f0f4f8;
+}
+
+.discipline-fold-count {
+  font-weight: normal;
+  color: #7f8c8d;
+  font-size: 0.9em;
+}
+
+.discipline-fold ul {
+  margin: 0;
+  padding: 0 12px 12px;
+}
+
+.discipline-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 15px 0 20px;
+}
+
+.discipline-tab {
+  background-color: #ecf0f1;
+  color: #2c3e50;
+  padding: 8px 16px;
+  font-size: 14px;
+  margin: 0;
+}
+
+.discipline-tab:hover {
+  background-color: #d5dbdb;
+}
+
+.discipline-tab.active {
+  background-color: #3498db;
+  color: #fff;
+}
+
+.discipline-panel {
+  display: none;
+}
+
+.discipline-panel.active {
+  display: block;
+}
+
+.discipline-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.discipline-form-row select {
+    width: 99%;
+    box-sizing: border-box;
+    margin: 0;
+    height: 80%;
+}
+
+.discipline-form-row label {
+  flex: 1 1 200px;
+  display: flex;
+  flex-direction: column;
+  font-size: 0.9em;
+  color: #566573;
+  gap: 4px;
+}
+
+.discipline-form-row input,
+.discipline-form-row select {
+  width: 100%;
+  box-sizing: border-box;
+  margin: 0;
+}
+
+.discipline-hint {
+  color: #856404;
+  background-color: #fff3cd;
+  border-left: 4px solid #ffc107;
+  padding: 10px 12px;
+  border-radius: 5px;
+  font-size: 0.9em;
+  min-height: 1.2em;
+}
+
+.discipline-hint:empty {
+  display: none;
+}
+
+.discipline-sector-known {
+  font-size: 0.9em;
+  color: #16a085;
+  margin: 4px 0 8px;
+  min-height: 1.2em;
+}
+
+.discipline-sector-known:empty {
+  display: none;
+}
+
+.discipline-checkbox-label {
+  flex-direction: row !important;
+  align-items: center;
+  gap: 10px !important;
+}
+
+.discipline-checkbox-label input[type="checkbox"] {
+  width: auto;
+  margin: 0;
+  transform: scale(1.2);
+}
+
+/* 健康度 */
+.discipline-health {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 16px;
+  margin: 12px 0 8px;
+  border-radius: 8px;
+  background-color: #e8f6f3;
+  border-left: 4px solid #1abc9c;
+}
+
+.discipline-health.health-good {
+  background-color: #d4edda;
+  border-left-color: #27ae60;
+}
+
+.discipline-health.health-mid {
+  background-color: #fff3cd;
+  border-left-color: #ffc107;
+}
+
+.discipline-health.health-low {
+  background-color: #f8d7da;
+  border-left-color: #e74c3c;
+}
+
+.discipline-health-score {
+  font-size: 2.2em;
+  font-weight: bold;
+  color: #2c3e50;
+  min-width: 64px;
+  text-align: center;
+  line-height: 1;
+}
+
+.discipline-health-title {
+  font-weight: bold;
+  color: #2c3e50;
+}
+
+.discipline-health-label {
+  font-size: 0.95em;
+  margin-top: 2px;
+}
+
+.discipline-health-detail {
+  font-size: 0.8em;
+  color: #7f8c8d;
+  margin-top: 4px;
+}
+
+.discipline-tab-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 10px;
+  background-color: #e74c3c;
+  color: #fff;
+  font-size: 0.75em;
+  vertical-align: top;
+}
+
+.discipline-tab.active .discipline-tab-badge {
+  background-color: #fff;
+  color: #e74c3c;
+}
+
+.discipline-alerts-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.discipline-unread-hint {
+  font-size: 0.9em;
+  color: #7f8c8d;
+}
+
+.discipline-alert-unread {
+  box-shadow: inset 0 0 0 1px rgba(231, 76, 60, 0.35);
+}
+
+/* 即将上线占位 */
+.discipline-coming-soon-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.discipline-coming-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  text-align: left;
+  padding: 16px;
+  margin: 0;
+  background-color: #f8f9fa;
+  color: #566573;
+  border: 1px dashed #bdc3c7;
+  border-radius: 8px;
+  border-left: 4px solid #95a5a6;
+  cursor: pointer;
+  opacity: 0.85;
+  transition: all 0.2s ease;
+}
+
+.discipline-coming-card:hover {
+  background-color: #eef2f5;
+  opacity: 1;
+  transform: none;
+}
+
+.discipline-coming-card strong {
+  color: #2c3e50;
+  font-size: 1em;
+}
+
+.discipline-coming-card span {
+  font-size: 0.85em;
+  color: #7f8c8d;
+  font-weight: normal;
+}
+
+.discipline-coming-card em {
+  font-style: normal;
+  font-size: 0.75em;
+  color: #fff;
+  background-color: #95a5a6;
+  padding: 2px 8px;
+  border-radius: 3px;
+  margin-top: 4px;
+}
+
+.discipline-meta {
+  display: block;
+  font-size: 0.8em;
+  color: #7f8c8d;
+  margin-top: 4px;
+}
+
+.discipline-empty {
+  color: #95a5a6;
+  font-style: italic;
+}
+
+.discipline-submit-result {
+  margin: 16px 0;
+  padding: 12px;
+  background-color: #f8f9fa;
+  border-radius: 5px;
+}
+
+.discipline-result-title {
+  font-weight: bold;
+  margin-bottom: 8px;
+  color: #2c3e50;
+}
+
+.discipline-result-list,
+#discipline-alerts-list,
+#discipline-trades-list,
+#discipline-positions-list {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+
+.discipline-alert-critical {
+  background-color: #f8d7da;
+  color: #721c24;
+  border-left: 4px solid #e74c3c;
+  padding: 12px 15px;
+  border-radius: 5px;
+  margin-bottom: 10px;
+}
+
+.discipline-alert-warning {
+  background-color: #fff3cd;
+  color: #856404;
+  border-left: 4px solid #ffc107;
+  padding: 12px 15px;
+  border-radius: 5px;
+  margin-bottom: 10px;
+}
+
+.discipline-alert-info {
+  background-color: #e9ecef;
+  color: #495057;
+  border-left: 4px solid #6c757d;
+  padding: 12px 15px;
+  border-radius: 5px;
+  margin-bottom: 10px;
+}
+
+.discipline-alert-level {
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 0.75em;
+  text-transform: uppercase;
+  opacity: 0.8;
+}
+
+.discipline-more-alerts {
+  margin-top: 10px;
+  font-size: 0.9em;
+}
+
+.discipline-more-alerts summary {
+  cursor: pointer;
+  color: #3498db;
+  margin-bottom: 8px;
+}
+
+.discipline-alerts-toolbar button {
+  background-color: #95a5a6;
+  padding: 8px 14px;
+  font-size: 14px;
+}
+
+.discipline-alerts-toolbar button:hover {
+  background-color: #7f8c8d;
+}
+
+#discipline-positions-list li,
+#discipline-trades-list li {
+  border-left: 4px solid #1abc9c;
+  background-color: #e8f6f3;
+}
+
+@media (max-width: 768px) {
+  .discipline-form-row label {
+    flex: 1 1 100%;
+  }
+}
+
+/* ========== Finance Assistant（多模型对比） ========== */
+.ai-assistant-container {
+  max-width: 900px;
+  margin: 30px auto 40px;
+  background: #fff;
+  padding: 25px;
+  border-radius: 8px;
+  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
+}
+
+.ai-quick-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0 14px;
+}
+
+.ai-quick-btn {
+  background: #ecf5ff !important;
+  color: #2471a3 !important;
+  border: 1px solid #aed6f1 !important;
+  padding: 7px 12px !important;
+  font-size: 13px !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+
+.ai-quick-btn:hover {
+  background: #d6eaf8 !important;
+}
+
+.ai-config-fold {
+  margin: 0 0 14px;
+  padding: 10px 12px;
+  background: #f8fafc;
+  border: 1px solid #e8eef3;
+  border-radius: 6px;
+}
+
+.ai-config-fold > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: #566573;
+  font-size: 0.92em;
+}
+
+.ai-config-fold[open] > summary {
+  margin-bottom: 10px;
+}
+
+.ai-api-section {
+  margin-bottom: 14px;
+  padding: 12px;
+  background: #f0f4f8;
+  border-radius: 5px;
+}
+
+.ai-api-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.ai-api-status {
+  font-size: 0.9em;
+  line-height: 1.6;
+}
+
+.ai-compare-section {
+  margin: 12px 0 16px;
+  padding: 12px;
+  background: #e8f6f3;
+  border-left: 4px solid #1abc9c;
+  border-radius: 5px;
+}
+
+.ai-compare-title {
+  font-weight: 600;
+  color: #2c3e50;
+  margin-bottom: 8px;
+}
+
+.ai-compare-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+}
+
+.ai-compare-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.95em;
+  color: #34495e;
+  cursor: pointer;
+}
+
+.ai-compare-label input {
+  width: auto;
+  margin: 0;
+}
+
+.ai-compare-hint,
+.ai-context-hint {
+  font-size: 0.85em;
+  color: #7f8c8d;
+  margin: 8px 0 0;
+}
+
+.ai-chat-messages {
+  min-height: 180px;
+  max-height: 520px;
+  overflow-y: auto;
+  background: #f8f9fa;
+  border-radius: 8px;
+  padding: 12px;
+  margin-bottom: 12px;
+}
+
+.ai-chat-input-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.ai-chat-input-row input {
+  flex: 1;
+  min-width: 200px;
+  margin: 0;
+}
+
+.ai-chat-input-row button {
+  margin: 0;
+}
+
+.ai-user-bubble {
+  background: #e8f4ff;
+  padding: 10px;
+  border-radius: 8px;
+  margin: 8px 0;
+}
+
+.ai-error-bubble {
+  background: #ffe8e8;
+  padding: 10px;
+  border-radius: 8px;
+  margin: 8px 0;
+  color: #d63031;
+}
+
+.ai-loading {
+  padding: 10px;
+  text-align: center;
+  color: #7f8c8d;
+}
+
+.ai-compare-grid {
+  display: grid;
+  gap: 12px;
+  margin: 12px 0;
+}
+
+.ai-compare-col {
+  background: #fff;
+  border-radius: 8px;
+  border: 1px solid #e9ecef;
+  border-top: 3px solid #3498db;
+  padding: 12px;
+  min-width: 0;
+}
+
+.ai-compare-col-title {
+  font-weight: 700;
+  color: #2c3e50;
+  margin-bottom: 0;
+  padding-bottom: 0;
+  border-bottom: none;
+}
+
+.ai-compare-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #eef2f5;
+}
+
+.ai-copy-btn {
+  background: #ecf0f1 !important;
+  color: #2c3e50 !important;
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+  flex-shrink: 0;
+}
+
+.ai-compare-body {
+  font-size: 0.92em;
+  line-height: 1.65;
+  color: #2c3e50;
+  word-break: break-word;
+}
+
+.ai-plain-body {
+  white-space: normal;
+}
+
+.ai-copy-source {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+}
+
+
+.ai-compare-error {
+  color: #c0392b;
+  font-size: 0.9em;
+  line-height: 1.5;
+}
+
+@media (max-width: 768px) {
+  .ai-compare-grid {
+    grid-template-columns: 1fr !important;
+  }
+}
+.discipline-executor-tagline {
+  color: #566573;
+  font-size: 0.92em;
+  margin: -6px 0 12px;
+}
+
+.discipline-plan-hint {
+  font-size: 0.9em;
+  margin: 6px 0;
+  padding: 8px 10px;
+  border-radius: 5px;
+}
+
+.discipline-plan-hint.ok {
+  background: #d4edda;
+  color: #155724;
+  border-left: 4px solid #27ae60;
+}
+
+.discipline-plan-hint.warn {
+  background: #f8d7da;
+  color: #721c24;
+  border-left: 4px solid #e74c3c;
+}
+
+.discipline-plan-hint:empty { display: none; }
+
+.discipline-gate {
+  margin: 14px 0;
+  padding: 14px;
+  background: #fdf2f0;
+  border: 1px solid #e74c3c;
+  border-radius: 8px;
+}
+
+.discipline-gate-title {
+  font-weight: 700;
+  color: #c0392b;
+  margin-bottom: 10px;
+}
+
+.discipline-gate-cool { font-size: 0.9em; color: #7f8c8d; }
+
+.discipline-gate-actions {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.discipline-gate-actions button { margin: 0; }
+
+#discipline-gate-force { background-color: #e74c3c; }
+#discipline-gate-force:disabled { opacity: 0.5; cursor: not-allowed; }
+#discipline-gate-cancel { background-color: #95a5a6; }
+
+.discipline-plan-close {
+  display: inline-block;
+  margin-top: 6px;
+  padding: 6px 10px;
+  font-size: 13px;
+  background: #95a5a6;
+}
+
+.discipline-review-box {
+  background: #f8f9fa;
+  border-radius: 8px;
+  padding: 14px;
+  border-left: 4px solid #3498db;
+}
+
+.discipline-review-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+
+.discipline-review-head h3 {
+  margin: 0;
+  border: none;
+  padding: 0;
+}
+
+.discipline-copy-weekly {
+  background: #34495e !important;
+  padding: 6px 12px !important;
+  font-size: 13px !important;
+  margin: 0 !important;
+  white-space: nowrap;
+}
+
+.discipline-review-verdict {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  background: #fff;
+  border-left: 4px solid #e67e22;
+  border-radius: 4px;
+  color: #2c3e50;
+  line-height: 1.5;
+  font-size: 0.95em;
+}
+
+.discipline-review-stats {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0;
+}
+
+.discipline-review-stats li {
+  background: #fff;
+  border-left: 4px solid #1abc9c;
+}
+
+.discipline-review-sub {
+  margin: 14px 0 8px;
+  font-size: 1em;
+  color: #34495e;
+  border: none;
+  padding: 0;
+}
+
+.discipline-review-top {
+  margin: 0;
+  padding-left: 1.2em;
+}
+
+.discipline-review-top-item {
+  background: #fff;
+  margin-bottom: 8px;
+  padding: 8px 10px;
+  border-radius: 4px;
+  border-left: 4px solid #f39c12;
+}
+
+.discipline-review-top-item.level-critical {
+  border-left-color: #e74c3c;
+}
+
+.discipline-review-top-item.level-warning {
+  border-left-color: #f39c12;
+}
+
+
+.discipline-empty-guide {
+  padding: 16px 18px !important;
+  background: #f8fafc !important;
+  border-left: 4px solid #3498db !important;
+  line-height: 1.5;
+}
+
+.discipline-empty-guide strong {
+  display: block;
+  margin-bottom: 8px;
+  color: #2c3e50;
+}
+
+.discipline-empty-guide p {
+  margin: 6px 0;
+  color: #5d6d7e;
+}
+
+.discipline-ai-mount {
+  margin-top: 18px;
+}
+
+.discipline-ai-mount .ai-assistant-container {
+  margin: 0;
+  box-shadow: none;
+  border: 1px solid #e8eef3;
+  border-radius: 8px;
+  padding: 16px;
+}
+
+.discipline-ai-mount .ai-assistant-container h2,
+.discipline-ai-mount .ai-assistant-container h3 {
+  margin-top: 0;
+  font-size: 1.15em;
+  border-bottom: none;
+}
+
+/* —— License / Pro —— */
+.license-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px 14px;
+  margin: -8px 0 20px;
+}
+
+.license-badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+}
+
+.license-badge.free {
+  background: #ecf0f1;
+  color: #566573;
+}
+
+.license-badge.pro {
+  background: #1abc9c;
+  color: #fff;
+}
+
+.license-quota {
+  font-size: 13px;
+  color: #5d6d7e;
+}
+
+.license-quota.quota-full {
+  color: #c0392b;
+  font-weight: 600;
+}
+
+.license-upgrade-btn {
+  background: #2c3e50 !important;
+  padding: 8px 14px !important;
+  font-size: 13px !important;
+  margin: 0 !important;
+}
+
+.license-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.license-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(20, 30, 40, 0.55);
+}
+
+.license-modal-card {
+  position: relative;
+  z-index: 1;
+  width: min(560px, 100%);
+  max-height: 92vh;
+  overflow: auto;
+  background: #fff;
+  border-radius: 10px;
+  padding: 22px 22px 18px;
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.22);
+}
+
+.license-modal-x {
+  position: absolute;
+  top: 8px;
+  right: 12px;
+  background: transparent !important;
+  color: #7f8c8d !important;
+  font-size: 28px !important;
+  line-height: 1 !important;
+  padding: 4px 10px !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+
+.license-modal-card h2 {
+  margin: 0 28px 8px 0;
+  border: none;
+  font-size: 1.35em;
+  color: #2c3e50;
+}
+
+.license-modal-lead {
+  color: #5d6d7e;
+  font-size: 0.92em;
+  margin: 0 0 12px;
+  line-height: 1.45;
+}
+
+.license-steps {
+  margin: 0 0 16px;
+  padding-left: 1.2em;
+  color: #34495e;
+  font-size: 0.9em;
+  line-height: 1.55;
+}
+
+.license-pay-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.license-pay-grid figure {
+  margin: 0;
+  text-align: center;
+  background: #f8fafc;
+  border: 1px solid #e8eef3;
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.license-pay-qr {
+  width: 100%;
+  max-width: 200px;
+  height: auto;
+  display: block;
+  margin: 0 auto;
+  border-radius: 4px;
+}
+
+.license-pay-grid figcaption {
+  margin-top: 8px;
+  font-size: 13px;
+  color: #566573;
+  font-weight: 600;
+}
+
+.license-redeem label {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 6px;
+  color: #2c3e50;
+}
+
+.license-redeem-row {
+  display: flex;
+  gap: 8px;
+}
+
+.license-redeem-row input {
+  flex: 1;
+  font-family: ui-monospace, Consolas, monospace;
+  letter-spacing: 0.02em;
+}
+
+.license-redeem-hint {
+  min-height: 1.2em;
+  margin: 8px 0 0;
+  font-size: 0.88em;
+  color: #7f8c8d;
+}
+
+.license-redeem-hint.ok {
+  color: #1abc9c;
+  font-weight: 600;
+}
+
+.license-redeem-hint.err {
+  color: #c0392b;
+}
+
+.license-modal-note {
+  margin: 14px 0 0;
+  font-size: 0.8em;
+  color: #95a5a6;
+  line-height: 1.4;
+}
+
+@media (max-width: 520px) {
+  .license-pay-grid {
+    grid-template-columns: 1fr;
+  }
+}
+

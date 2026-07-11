@@ -1,0 +1,40 @@
+{
+  "manifest_version": 3,
+  "name": "美股纪律执行器",
+  "version": "1.2",
+  "description": "美股交易纪律执行器：计划、预检门禁、落账与复盘。Free 监控 3 只 / Pro $7.9/月",
+  "permissions": [
+    "storage",
+    "alarms",
+    "notifications"
+  ],
+  "host_permissions": [
+    "https://www.reutersagency.com/*",
+    "https://api.stlouisfed.org/*",
+    "https://feeds.finance.yahoo.com/*",
+    "https://www.alphavantage.co/*",
+    "https://api.allorigins.win/*",
+    "https://feeds.reuters.com/*",
+    "https://api.deepseek.com/*",
+    "https://api.coingecko.com/*",
+    "https://generativelanguage.googleapis.com/*",
+    "https://api.openai.com/*",
+    "https://api.anthropic.com/*",
+    "https://api.x.ai/*"
+  ],
+  "chrome_url_overrides": {
+    "newtab": "newtab.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Finance News & Stock Monitor"
+  },
+  "icons": {
+    "16": "icon16.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
+  "incognito": "split"
+}

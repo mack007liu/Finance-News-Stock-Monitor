@@ -1,18 +1,19 @@
-// 许可：Free / Pro（手动发码）。Pro = $7.9/月，Free 监控上限 3 只。
+// 许可：Free / Pro（手动发码）。Pro = $7.9/月。
+// 说明：离线扩展无法做到绝对防伪——签名密钥必然打进包内，懂技术的人仍可自签。
+// 本地 entitlement / AI 配额带签名，主要防「控制台随手改 storage」这类误用与弱攻击。
 
 const LICENSE_STORAGE_KEY = 'appLicense';
 const LICENSE_USED_CODES_KEY = 'appLicenseUsedCodes';
+const LICENSE_AI_USAGE_KEY = 'appAiUsage';
 
-/** 与 tools/gen-license.js 保持一致；仅用于离线校验激活码 */
+/** 与 tools/gen-license.js 保持一致（勿在页面暴露造码函数） */
 const LICENSE_SECRET = 'dx-discipline-executor-v1-manual-2026';
 
 const LICENSE_PRODUCT = 'DX7';
 const LICENSE_PRICE_LABEL = '$7.9/月';
 const LICENSE_FREE_MONITOR_LIMIT = 3;
 const LICENSE_FREE_AI_MONTHLY_LIMIT = 10;
-const LICENSE_AI_USAGE_KEY = 'appAiUsage';
 
-/** Free 不可自定义、始终用系统默认的规则字段 */
 const LICENSE_PRO_RULE_KEYS = [
   'confirmCooldownSeconds',
   'singlePositionCapPct',
@@ -30,6 +31,9 @@ const LICENSE_PRO_RULE_KEYS = [
   'isMarginAccount',
   'pdtEnabled'
 ];
+
+let _licenseRedeemLock = Promise.resolve();
+let _aiUsageLock = Promise.resolve();
 
 function getLicenseFeatures(isPro) {
   const pro = !!isPro;
@@ -50,7 +54,12 @@ function licenseStorageGet(keys) {
 }
 
 function licenseStorageSet(obj) {
-  return new Promise((resolve) => chrome.storage.local.set(obj, resolve));
+  return new Promise((resolve, reject) => {
+    chrome.storage.local.set(obj, () => {
+      if (chrome.runtime.lastError) reject(new Error(chrome.runtime.lastError.message));
+      else resolve();
+    });
+  });
 }
 
 async function licenseSha256Hex(text) {
@@ -59,6 +68,56 @@ async function licenseSha256Hex(text) {
   return Array.from(new Uint8Array(buf))
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+function licenseCanonicalRecord(rec) {
+  return [
+    String(rec.plan || ''),
+    String(Number(rec.expiresAt) || 0),
+    String(Number(rec.activatedAt) || 0),
+    String(rec.codeFingerprint || '')
+  ].join('|');
+}
+
+async function signLicenseRecord(rec) {
+  const material = `${LICENSE_SECRET}|entitlement|${licenseCanonicalRecord(rec)}`;
+  return (await licenseSha256Hex(material)).slice(0, 32);
+}
+
+function aiUsageCanonical(usage) {
+  return [
+    String(usage.monthKey || ''),
+    String(Number(usage.count) || 0),
+    String(Number(usage.rev) || 0)
+  ].join('|');
+}
+
+async function signAiUsage(usage) {
+  const material = `${LICENSE_SECRET}|aiUsage|${aiUsageCanonical(usage)}`;
+  return (await licenseSha256Hex(material)).slice(0, 32);
+}
+
+async function verifyAiUsage(usage) {
+  if (!usage || !usage.sig) return false;
+  const expect = await signAiUsage(usage);
+  return expect === String(usage.sig);
+}
+
+async function verifyLicenseRecord(rec) {
+  if (!rec || rec.plan !== 'pro' || !rec.sig) return false;
+  const expect = await signLicenseRecord(rec);
+  return expect === String(rec.sig);
+}
+
+function withLicenseLock(slotName, fn) {
+  if (slotName === 'redeem') {
+    const run = _licenseRedeemLock.then(fn, fn);
+    _licenseRedeemLock = run.catch(() => {});
+    return run;
+  }
+  const run = _aiUsageLock.then(fn, fn);
+  _aiUsageLock = run.catch(() => {});
+  return run;
 }
 
 function normalizeLicenseCode(raw) {
@@ -78,41 +137,30 @@ function parseLicenseCode(raw) {
   if (product !== LICENSE_PRODUCT) return null;
   if (!/^\d{8}$/.test(ymd)) return null;
   if (!/^[A-Z0-9]{4,12}$/.test(nonce)) return null;
-  if (!/^[A-F0-9]{4}$/.test(checksum)) return null;
+  // 兼容旧 4 位校验 + 新 8 位校验
+  if (!/^[A-F0-9]{4}$/.test(checksum) && !/^[A-F0-9]{8}$/.test(checksum)) return null;
   const y = Number(ymd.slice(0, 4));
   const m = Number(ymd.slice(4, 6));
   const d = Number(ymd.slice(6, 8));
   if (m < 1 || m > 12 || d < 1 || d > 31) return null;
-  // 到期日当天 23:59:59.999 本地
   const expiresAt = new Date(y, m - 1, d, 23, 59, 59, 999).getTime();
   if (isNaN(expiresAt)) return null;
+  // 防止 Date 滚动（如 2 月 31 日）
+  if (expiresAtDateMismatch(y, m, d, expiresAt)) return null;
   return { code, product, ymd, nonce, checksum, expiresAt };
+}
+
+function expiresAtDateMismatch(y, m, d, expiresAt) {
+  const dt = new Date(expiresAt);
+  return dt.getFullYear() !== y || dt.getMonth() + 1 !== m || dt.getDate() !== d;
 }
 
 async function verifyLicenseChecksum(parsed) {
   const material = `${LICENSE_SECRET}|${parsed.product}|${parsed.ymd}|${parsed.nonce}`;
   const hex = await licenseSha256Hex(material);
-  return hex.slice(0, 4).toUpperCase() === parsed.checksum;
-}
-
-/**
- * 生成激活码（扩展内一般不用；发码用 tools/gen-license.js）
- * @param {number} days 有效天数（从今天起）
- */
-async function generateLicenseCode(days) {
-  const n = Math.max(1, Number(days) || 30);
-  const end = new Date();
-  end.setHours(0, 0, 0, 0);
-  end.setDate(end.getDate() + n);
-  const ymd =
-    String(end.getFullYear()) +
-    String(end.getMonth() + 1).padStart(2, '0') +
-    String(end.getDate()).padStart(2, '0');
-  const nonce = Math.random().toString(36).slice(2, 8).toUpperCase();
-  const material = `${LICENSE_SECRET}|${LICENSE_PRODUCT}|${ymd}|${nonce}`;
-  const hex = await licenseSha256Hex(material);
-  const checksum = hex.slice(0, 4).toUpperCase();
-  return `${LICENSE_PRODUCT}-${ymd}-${nonce}-${checksum}`;
+  const c = String(parsed.checksum || '').toUpperCase();
+  if (c.length === 8) return hex.slice(0, 8).toUpperCase() === c;
+  return hex.slice(0, 4).toUpperCase() === c;
 }
 
 async function loadLicenseRecord() {
@@ -124,6 +172,20 @@ async function getLicenseStatus() {
   const rec = await loadLicenseRecord();
   const now = Date.now();
   if (rec && rec.plan === 'pro' && Number(rec.expiresAt) > now) {
+    const ok = await verifyLicenseRecord(rec);
+    if (!ok) {
+      // 无签名 / 签名无效：视为 Free（阻止控制台直接写 storage）
+      return {
+        plan: 'free',
+        label: 'Free',
+        expiresAt: null,
+        isPro: false,
+        monitorLimit: LICENSE_FREE_MONITOR_LIMIT,
+        priceLabel: LICENSE_PRICE_LABEL,
+        features: getLicenseFeatures(false),
+        invalidLicense: true
+      };
+    }
     return {
       plan: 'pro',
       label: 'Pro',
@@ -158,7 +220,18 @@ async function getAiUsageStatus() {
   const data = await licenseStorageGet([LICENSE_AI_USAGE_KEY]);
   const usage = data[LICENSE_AI_USAGE_KEY] || {};
   const monthKey = getAiUsageMonthKey();
-  const used = usage.monthKey === monthKey ? (Number(usage.count) || 0) : 0;
+  let used = 0;
+  if (usage.monthKey === monthKey) {
+    if (!usage.sig) {
+      // 旧数据无签名：按原 count 读取，下次 consume/refund 会补签
+      used = Number(usage.count) || 0;
+    } else if (await verifyAiUsage(usage)) {
+      used = Number(usage.count) || 0;
+    } else {
+      // 签名无效：视为已用满，防止清零绕过
+      used = LICENSE_FREE_AI_MONTHLY_LIMIT;
+    }
+  }
   const limit = LICENSE_FREE_AI_MONTHLY_LIMIT;
   const remaining = Math.max(0, limit - used);
   return {
@@ -175,20 +248,52 @@ async function getAiUsageStatus() {
 }
 
 async function consumeAiUsage(count) {
-  const n = Math.max(1, Number(count) || 1);
-  const license = await getLicenseStatus();
-  if (license.isPro) return { ok: true, isPro: true };
-  const status = await getAiUsageStatus();
-  if (status.remaining < n) {
-    return { ok: false, reason: 'quota', message: status.message, status };
-  }
-  const payload = {};
-  payload[LICENSE_AI_USAGE_KEY] = {
-    monthKey: status.monthKey,
-    count: status.used + n
-  };
-  await licenseStorageSet(payload);
-  return { ok: true, isPro: false, used: status.used + n, limit: status.limit };
+  return withLicenseLock('ai', async () => {
+    const n = Math.max(1, Number(count) || 1);
+    const license = await getLicenseStatus();
+    if (license.isPro) return { ok: true, isPro: true };
+    const status = await getAiUsageStatus();
+    if (status.remaining < n) {
+      return { ok: false, reason: 'quota', message: status.message, status };
+    }
+    const next = {
+      monthKey: status.monthKey,
+      count: status.used + n,
+      rev: Date.now()
+    };
+    next.sig = await signAiUsage(next);
+    const payload = {};
+    payload[LICENSE_AI_USAGE_KEY] = next;
+    await licenseStorageSet(payload);
+    return { ok: true, isPro: false, used: next.count, limit: status.limit };
+  });
+}
+
+/** 调用失败时退回已预占的配额 */
+async function refundAiUsage(count) {
+  return withLicenseLock('ai', async () => {
+    const n = Math.max(1, Number(count) || 1);
+    const license = await getLicenseStatus();
+    if (license.isPro) return { ok: true, isPro: true };
+    const data = await licenseStorageGet([LICENSE_AI_USAGE_KEY]);
+    const usage = data[LICENSE_AI_USAGE_KEY] || {};
+    const monthKey = getAiUsageMonthKey();
+    let used = 0;
+    if (usage.monthKey === monthKey) {
+      if (!usage.sig) used = Number(usage.count) || 0;
+      else if (await verifyAiUsage(usage)) used = Number(usage.count) || 0;
+    }
+    const next = {
+      monthKey,
+      count: Math.max(0, used - n),
+      rev: Date.now()
+    };
+    next.sig = await signAiUsage(next);
+    const payload = {};
+    payload[LICENSE_AI_USAGE_KEY] = next;
+    await licenseStorageSet(payload);
+    return { ok: true };
+  });
 }
 
 async function canUseAiMultiModel(selectedCount) {
@@ -228,65 +333,69 @@ async function canAddMonitoredStock(currentCount) {
 }
 
 async function redeemLicenseCode(rawCode) {
-  const parsed = parseLicenseCode(rawCode);
-  if (!parsed) {
-    return { ok: false, error: '激活码格式无效。应为 DX7-日期-随机码-校验位' };
-  }
-  const valid = await verifyLicenseChecksum(parsed);
-  if (!valid) {
-    return { ok: false, error: '激活码校验失败，请核对后重试' };
-  }
-  if (parsed.expiresAt <= Date.now()) {
-    return { ok: false, error: '该激活码已过期，请重新购买后获取新码' };
-  }
+  return withLicenseLock('redeem', async () => {
+    const parsed = parseLicenseCode(rawCode);
+    if (!parsed) {
+      return { ok: false, error: '激活码格式无效。应为 DX7-日期-随机码-校验位' };
+    }
+    const valid = await verifyLicenseChecksum(parsed);
+    if (!valid) {
+      return { ok: false, error: '激活码校验失败，请核对后重试' };
+    }
+    if (parsed.expiresAt <= Date.now()) {
+      return { ok: false, error: '该激活码已过期，请重新购买后获取新码' };
+    }
 
-  const usedData = await licenseStorageGet([LICENSE_USED_CODES_KEY]);
-  const used = usedData[LICENSE_USED_CODES_KEY] || [];
-  const fp = (await licenseSha256Hex(parsed.code)).slice(0, 16);
-  if (used.includes(fp)) {
-    return { ok: false, error: '该激活码已在本机使用过' };
-  }
+    const usedData = await licenseStorageGet([LICENSE_USED_CODES_KEY]);
+    const used = usedData[LICENSE_USED_CODES_KEY] || [];
+    const fp = (await licenseSha256Hex(parsed.code)).slice(0, 16);
+    if (used.includes(fp)) {
+      return { ok: false, error: '该激活码已在本机使用过' };
+    }
 
-  const current = await loadLicenseRecord();
-  const now = Date.now();
-  const currentExpiry = (current && current.plan === 'pro' && Number(current.expiresAt) > now)
-    ? Number(current.expiresAt)
-    : 0;
+    const current = await loadLicenseRecord();
+    const now = Date.now();
+    let currentExpiry = 0;
+    if (current && current.plan === 'pro' && Number(current.expiresAt) > now) {
+      if (await verifyLicenseRecord(current)) {
+        currentExpiry = Number(current.expiresAt);
+      }
+    }
 
-  // 码内剩余天数（相对今天 0 点到码到期日），叠加到「当前 Pro 到期」或「现在」
-  const startToday = new Date();
-  startToday.setHours(0, 0, 0, 0);
-  const codeDays = Math.max(1, Math.ceil((parsed.expiresAt - startToday.getTime()) / (24 * 60 * 60 * 1000)));
-  const base = Math.max(now, currentExpiry);
-  const expiresAtDate = new Date(base + codeDays * 24 * 60 * 60 * 1000);
-  expiresAtDate.setHours(23, 59, 59, 999);
-  const expiresAt = expiresAtDate.getTime();
+    const startToday = new Date();
+    startToday.setHours(0, 0, 0, 0);
+    const codeDays = Math.max(1, Math.ceil((parsed.expiresAt - startToday.getTime()) / (24 * 60 * 60 * 1000)));
+    const base = Math.max(now, currentExpiry);
+    const expiresAtDate = new Date(base + codeDays * 24 * 60 * 60 * 1000);
+    expiresAtDate.setHours(23, 59, 59, 999);
+    const expiresAt = expiresAtDate.getTime();
 
-  // 若叠加后仍不晚于当前到期，视为无效续费，不消耗指纹
-  if (currentExpiry > 0 && expiresAt <= currentExpiry) {
-    return { ok: false, error: '该激活码无法延长当前 Pro 有效期（剩余天数不足）' };
-  }
+    if (currentExpiry > 0 && expiresAt <= currentExpiry) {
+      return { ok: false, error: '该激活码无法延长当前 Pro 有效期（剩余天数不足）' };
+    }
 
-  const record = {
-    plan: 'pro',
-    expiresAt,
-    activatedAt: Date.now(),
-    codeFingerprint: fp,
-    lastRedeemDays: codeDays
-  };
+    const record = {
+      plan: 'pro',
+      expiresAt,
+      activatedAt: Date.now(),
+      codeFingerprint: fp,
+      lastRedeemDays: codeDays
+    };
+    record.sig = await signLicenseRecord(record);
 
-  used.push(fp);
-  const payload = {};
-  payload[LICENSE_STORAGE_KEY] = record;
-  payload[LICENSE_USED_CODES_KEY] = used.slice(-200);
-  await licenseStorageSet(payload);
+    used.push(fp);
+    const payload = {};
+    payload[LICENSE_STORAGE_KEY] = record;
+    payload[LICENSE_USED_CODES_KEY] = used.slice(-200);
+    await licenseStorageSet(payload);
 
-  return {
-    ok: true,
-    error: null,
-    expiresAt: record.expiresAt,
-    status: await getLicenseStatus()
-  };
+    return {
+      ok: true,
+      error: null,
+      expiresAt: record.expiresAt,
+      status: await getLicenseStatus()
+    };
+  });
 }
 
 function formatLicenseDate(ms) {
@@ -329,12 +438,12 @@ function buildLicenseUpgradeModalHtml() {
         <div class="license-redeem">
           <label for="license-code-input">激活码</label>
           <div class="license-redeem-row">
-            <input type="text" id="license-code-input" placeholder="DX7-20260810-XXXXXX-ABCD" autocomplete="off" spellcheck="false">
+            <input type="text" id="license-code-input" placeholder="DX7-20260810-XXXXXX-ABCD1234" autocomplete="off" spellcheck="false">
             <button type="button" id="license-redeem-btn">激活</button>
           </div>
           <p id="license-redeem-hint" class="license-redeem-hint"></p>
         </div>
-        <p class="license-modal-note">手动发码阶段：确认收款后由作者发送激活码。续费按码内剩余天数叠加到当前有效期。</p>
+        <p class="license-modal-note">手动发码：续费按码内剩余天数叠加。本地 entitlement 带签名，防止直接改存储解锁。若曾用旧版无签名 Pro，请重新激活一次。</p>
       </div>
     </div>
   `;
@@ -405,7 +514,7 @@ async function refreshLicenseUi() {
       badge.textContent = `Pro · 至 ${formatLicenseDate(status.expiresAt)}`;
       badge.className = 'license-badge pro';
     } else {
-      badge.textContent = 'Free';
+      badge.textContent = status.invalidLicense ? 'Free（许可无效）' : 'Free';
       badge.className = 'license-badge free';
     }
   }
@@ -474,9 +583,9 @@ if (typeof window !== 'undefined') {
   window.canAddMonitoredStock = canAddMonitoredStock;
   window.getAiUsageStatus = getAiUsageStatus;
   window.consumeAiUsage = consumeAiUsage;
+  window.refundAiUsage = refundAiUsage;
   window.canUseAiMultiModel = canUseAiMultiModel;
   window.redeemLicenseCode = redeemLicenseCode;
-  // generateLicenseCode 仅供 tools/gen-license.js，不暴露到页面，降低本地造码风险
   window.openLicenseUpgradeModal = openLicenseUpgradeModal;
   window.refreshLicenseUi = refreshLicenseUi;
   window.initLicenseUi = initLicenseUi;

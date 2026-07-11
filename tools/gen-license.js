@@ -1,14 +1,14 @@
-#!/usr/bin/env node
 /**
- * 手动发码工具（收款确认后运行）
+ * 手动发码工具（收款确认后运行；勿把本文件打进扩展运行时）
  *
  * 用法:
- *   node tools/gen-license.js           # 默认 30 天（对应 $7.9/月）
- *   node tools/gen-license.js 30        # 30 天
- *   node tools/gen-license.js 90        # 90 天（季付可自定）
- *   node tools/gen-license.js 30 3      # 一次生成 3 个码
+ *   node tools/gen-license.js           # 默认 30 天
+ *   node tools/gen-license.js 30
+ *   node tools/gen-license.js 90
+ *   node tools/gen-license.js 30 3
  *
- * 续费：用户激活时按「码内剩余天数」叠加到当前 Pro 到期日（非简单取较晚到期日）。
+ * 续费：用户激活时按码内剩余天数叠加到当前 Pro 到期。
+ * 校验位为 SHA256 前 8 位（兼容扩展内旧 4 位码）。
  */
 
 const crypto = require('crypto');
@@ -29,9 +29,9 @@ function generateOne(days) {
     String(end.getFullYear()) +
     String(end.getMonth() + 1).padStart(2, '0') +
     String(end.getDate()).padStart(2, '0');
-  const nonce = Math.random().toString(36).slice(2, 8).toUpperCase();
+  const nonce = crypto.randomBytes(4).toString('hex').toUpperCase().slice(0, 6);
   const material = `${LICENSE_SECRET}|${LICENSE_PRODUCT}|${ymd}|${nonce}`;
-  const checksum = sha256Hex(material).slice(0, 4).toUpperCase();
+  const checksum = sha256Hex(material).slice(0, 8).toUpperCase();
   const code = `${LICENSE_PRODUCT}-${ymd}-${nonce}-${checksum}`;
   return { code, expiresYmd: ymd, days: n };
 }

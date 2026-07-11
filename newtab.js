@@ -1,147 +1,36 @@
-// 获取新闻和股票数据的函数
-async function fetchNews() {
-  /* 产品面已移除新闻模块 */
+// 美股纪律执行器 — 新标签页：价格监控（纪律模块见 discipline.js）
+
+const STOCK_SYMBOL_RE = /^[A-Z0-9.^]{1,12}$/;
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
 }
 
-// 获取路透社财经新闻
-async function fetchReutersNews() {
-  try {
-    // 使用CORS代理来避免跨域问题
-    const proxyUrl = 'https://api.allorigins.win/raw?url=';
-    const targetUrl = 'https://feeds.reuters.com/reuters/businessNews';
-    const response = await fetch(proxyUrl + encodeURIComponent(targetUrl));
-    
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-    
-  const text = await response.text();
-  const parser = new DOMParser();
-  const xml = parser.parseFromString(text, 'text/xml');
-  const items = xml.querySelectorAll('item');
-    
-    if (items.length === 0) {
-      // 如果RSS失败，返回模拟数据
-      return [
-        { title: 'Reuters: Global markets show mixed signals amid economic uncertainty', link: 'https://www.reuters.com' },
-        { title: 'Reuters: Central banks maintain cautious stance on interest rates', link: 'https://www.reuters.com' },
-        { title: 'Reuters: Tech stocks lead market gains in latest trading session', link: 'https://www.reuters.com' },
-        { title: 'Reuters: Energy sector faces headwinds as oil prices fluctuate', link: 'https://www.reuters.com' },
-        { title: 'Reuters: Financial services sector shows resilience in Q4 earnings', link: 'https://www.reuters.com' }
-      ];
-    }
-    
-  return Array.from(items).slice(0, 5).map(item => ({
-      title: item.querySelector('title')?.textContent || 'Reuters News',
-      link: item.querySelector('link')?.textContent || 'https://www.reuters.com'
-    }));
-  } catch (error) {
-    console.error('Failed to fetch Reuters news:', error);
-    // 返回模拟数据作为备用
-    return [
-      { title: 'Reuters: Global markets show mixed signals amid economic uncertainty', link: 'https://www.reuters.com' },
-      { title: 'Reuters: Central banks maintain cautious stance on interest rates', link: 'https://www.reuters.com' },
-      { title: 'Reuters: Tech stocks lead market gains in latest trading session', link: 'https://www.reuters.com' },
-      { title: 'Reuters: Energy sector faces headwinds as oil prices fluctuate', link: 'https://www.reuters.com' },
-      { title: 'Reuters: Financial services sector shows resilience in Q4 earnings', link: 'https://www.reuters.com' }
-    ];
-  }
+function normalizeStockSymbol(raw) {
+  return String(raw || '').trim().toUpperCase();
 }
 
-// 获取美联储利率决议
-async function fetchFedDecision() {
-  try {
-    console.log('Fetching Fed decision...');
-    const response = await fetch('https://api.stlouisfed.org/fred/series/observations?series_id=FEDFUNDS&api_key=b6f67dcd495e2c7d4ca78f14c5bb6e0a&sort_order=desc&limit=1&file_type=json');
-    console.log('Response status:', response.status);
-    
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-    
-    const data = await response.json();
-    console.log('Received data:', data);
-    
-    if (data && data.observations && data.observations.length > 0) {
-      const latestRate = data.observations[0].value;
-      if (latestRate !== '.') {
-      return `Federal Funds Rate: ${latestRate}%`;
-      }
-    }
-    
-    // 如果API失败，返回当前利率信息
-    return 'Federal Funds Rate: 5.25-5.50% (Current Target Range)';
-  } catch (error) {
-    console.error('Failed to fetch Federal Reserve rate decision:', error);
-    // 返回当前利率作为备用
-    return 'Federal Funds Rate: 5.25-5.50% (Current Target Range)';
-  }
+function isValidStockSymbol(symbol) {
+  return STOCK_SYMBOL_RE.test(symbol);
 }
 
-// 获取美股相关新闻
-async function fetchUSStockNews() {
-  try {
-    // 使用CORS代理来避免跨域问题
-    const proxyUrl = 'https://api.allorigins.win/raw?url=';
-    const targetUrl = 'https://feeds.finance.yahoo.com/rss/2.0/headline?s=^GSPC&region=US&lang=en-US';
-    const response = await fetch(proxyUrl + encodeURIComponent(targetUrl));
-    
-    if (!response.ok) {
-      throw new Error(`HTTP error! status: ${response.status}`);
-    }
-    
-  const text = await response.text();
-  const parser = new DOMParser();
-  const xml = parser.parseFromString(text, 'text/xml');
-  const items = xml.querySelectorAll('item');
-    
-    if (items.length === 0) {
-      // 如果RSS失败，返回模拟数据
-      return [
-        { title: 'S&P 500 shows resilience amid market volatility', link: 'https://finance.yahoo.com' },
-        { title: 'Tech stocks lead gains as earnings season begins', link: 'https://finance.yahoo.com' },
-        { title: 'Energy sector faces pressure from oil price fluctuations', link: 'https://finance.yahoo.com' },
-        { title: 'Financial services stocks show mixed performance', link: 'https://finance.yahoo.com' },
-        { title: 'Healthcare sector maintains steady growth trajectory', link: 'https://finance.yahoo.com' }
-      ];
-    }
-    
-  return Array.from(items).slice(0, 5).map(item => ({
-      title: item.querySelector('title')?.textContent || 'Yahoo Finance News',
-      link: item.querySelector('link')?.textContent || 'https://finance.yahoo.com'
-    }));
-  } catch (error) {
-    console.error('Failed to fetch US stock news:', error);
-    // 返回模拟数据作为备用
-    return [
-      { title: 'S&P 500 shows resilience amid market volatility', link: 'https://finance.yahoo.com' },
-      { title: 'Tech stocks lead gains as earnings season begins', link: 'https://finance.yahoo.com' },
-      { title: 'Energy sector faces pressure from oil price fluctuations', link: 'https://finance.yahoo.com' },
-      { title: 'Financial services stocks show mixed performance', link: 'https://finance.yahoo.com' },
-      { title: 'Healthcare sector maintains steady growth trajectory', link: 'https://finance.yahoo.com' }
-    ];
-  }
+function safeCostPrice(cost) {
+  const n = Number(cost);
+  return n > 0 ? n : null;
 }
 
-// 更新新闻列表
-function updateNewsList(elementId, newsList) {
-  const ul = document.getElementById(elementId);
-  ul.innerHTML = '';
-  newsList.forEach(news => {
-    const li = document.createElement('li');
-    const a = document.createElement('a');
-    a.href = news.link;
-    a.textContent = news.title;
-    a.target = '_blank';
-    a.rel = 'noopener noreferrer';
-    li.appendChild(a);
-    ul.appendChild(li);
-  });
+function calcPnlPct(currentPrice, costPrice) {
+  const cost = safeCostPrice(costPrice);
+  if (!cost || !(currentPrice > 0)) return null;
+  return ((currentPrice - cost) / cost) * 100;
 }
 
-// 检查是否在交易时间内
 function isMarketOpen() {
-  // 统一按美东时间判断（与纪律模块一致）
   try {
     const parts = new Intl.DateTimeFormat('en-US', {
       timeZone: 'America/New_York',
@@ -151,19 +40,19 @@ function isMarketOpen() {
       hour12: false
     }).formatToParts(new Date());
     const map = {};
-    parts.forEach((p) => { if (p.type !== 'literal') map[p.type] = p.value; });
-    const wd = map.weekday;
-    if (wd === 'Sat' || wd === 'Sun') return false;
+    parts.forEach((p) => {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    });
+    if (map.weekday === 'Sat' || map.weekday === 'Sun') return false;
     let hour = parseInt(map.hour, 10);
     if (hour === 24) hour = 0;
     const mins = hour * 60 + parseInt(map.minute, 10);
-    return mins >= (9 * 60 + 30) && mins < (16 * 60);
+    return mins >= 9 * 60 + 30 && mins < 16 * 60;
   } catch (e) {
     return false;
   }
 }
 
-// 更新市场状态显示
 function updateMarketStatus() {
   const open = isMarketOpen();
   const statusColor = open ? '#27ae60' : '#e74c3c';
@@ -193,264 +82,106 @@ function updateMarketStatus() {
   statusElement.textContent = statusText;
 }
 
-// 更新加密货币价格（已移除）
-async function updateCryptoPrices() {
-  /* 产品面已移除加密货币模块 */
-}
-
-//// 获取加密货币价格（支持传入多个对比币种，如 ['usd','cny','jpy']）
-// 返回 { prices: { usd: number, cny: number, ... }, changes: { usd: number, ... } }
-async function fetchCryptoPrice(symbol, vsCurrencies = ['usd']) {
+function parseYahooPrice(data) {
   try {
-    console.log(`Fetching crypto price for ${symbol}...`);
-
-    // 首先尝试从缓存获取有效数据
-    const cachedData = await getCachedPrice(symbol);
-    if (cachedData && !isCacheStale(cachedData)) {
-      console.log(`Using cached ${symbol} price from storage (age: ${Math.round((Date.now() - cachedData.timestamp)/1000)}s)`);
-      return cachedData.data;
-    }
-
-    // 使用具体的 symbol ID
-    const symbolId = symbol === 'btc' ? 'bitcoin' : (symbol === 'eth' ? 'ethereum' : symbol);
-    const vs = vsCurrencies.join(',');
-
-    // 设置超时的 Promise
-    const timeout = new Promise((_, reject) => {
-      setTimeout(() => reject(new Error('Timeout')), 10000); // 10 秒超时
-    });
-
-    // 实际的 fetch Promise，带重试机制
-    const fetchWithRetry = async (retries = 2) => {
-      for (let i = 0; i <= retries; i++) {
-        try {
-          const response = await fetch(`https://api.coingecko.com/api/v3/simple/price?ids=${encodeURIComponent(symbolId)}&vs_currencies=${encodeURIComponent(vs)}&include_24hr_change=true`, {
-            headers: {
-              'Accept': 'application/json',
-              'Cache-Control': 'no-cache'
-            }
-          });
-
-          if (response.ok) {
-            return response;
-          }
-
-          if (response.status === 429) { // Rate limit
-            const retryAfter = response.headers.get('retry-after');
-            await new Promise(resolve => setTimeout(resolve, (retryAfter ? parseInt(retryAfter) : 5) * 1000));
-            continue;
-          }
-
-          throw new Error(`HTTP error! status: ${response.status}`);
-        } catch (e) {
-          if (i === retries) throw e;
-          await new Promise(resolve => setTimeout(resolve, Math.pow(2, i) * 1000)); // Exponential backoff
-        }
-      }
-    };
-
-    // 使用 Promise.race 来处理超时
-    const response = await Promise.race([fetchWithRetry(), timeout]);
-    const data = await response.json();
-    console.log(`${symbol}(${symbolId}) API response:`, data);
-
-    if (data && data[symbolId]) { // 注意这里使用 symbolId 而不是 symbol
-      const prices = {};
-      const changes = {};
-      vsCurrencies.forEach(v => {
-        const p = data[symbolId][v];
-        const c = data[symbolId][`${v}_24h_change`];
-        prices[v] = (p !== undefined && p !== null) ? Number(p) : null;
-        changes[v] = (c !== undefined && c !== null) ? Number(c) : null;
-      });
-
-      // Cross-check with Binance public ticker for USD (USDT) pair when USD is requested
-      let crossDiff = null;
-      try {
-        const symbolMap = { bitcoin: 'BTCUSDT', ethereum: 'ETHUSDT' };
-        const pair = symbolMap[symbolId];
-        if (pair) {
-          const bRes = await fetch(`https://api.binance.com/api/v3/ticker/price?symbol=${pair}`);
-          if (bRes.ok) {
-            const bData = await bRes.json();
-            const binancePrice = Number(bData.price);
-            if (!isNaN(binancePrice) && prices.usd !== null) {
-              // relative diff: (binance - coingecko) / coingecko
-              crossDiff = (binancePrice - prices.usd) / (prices.usd || 1);
-              
-              // 如果价格差异太大(>5%)，使用 Binance 价格作为备选验证
-              if (Math.abs(crossDiff) > 0.05) {
-                console.warn(`Large price difference detected for ${symbol}: ${(crossDiff*100).toFixed(2)}%`);
-              }
-            }
-          }
-        }
-      } catch (e) {
-        console.warn('Binance cross-check failed:', e);
-      }
-
-      const priceData = { prices, changes, crossDiff };
-      
-      // 保存到缓存
-      await savePriceToCache(symbol, priceData);
-      
-      return priceData;
-    }
-
-    throw new Error('Invalid API response format');
-
-  } catch (error) {
-    console.error(`Failed to fetch ${symbol} price:`, error);
-    
-    // 尝试从缓存获取数据，即使过期的数据也可以在紧急情况下使用
-    try {
-      const cachedData = await getCachedPrice(symbol);
-      if (cachedData) {
-        console.log(`Using ${isCacheStale(cachedData) ? 'stale' : 'valid'} cached ${symbol} price from storage`);
-        return cachedData.data;
-      }
-    } catch (storageError) {
-      console.warn('Failed to get price from storage:', storageError);
-    }
-    
-    // 如果没有缓存数据，返回固定的模拟数据
-    return getMockCryptoPrice(symbol, vsCurrencies);
-  }
+    const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
+    const price = meta && meta.regularMarketPrice;
+    if (price && !isNaN(price) && price > 0) return Number(price);
+  } catch (e) { /* ignore */ }
+  return null;
 }
 
-// 辅助函数：从缓存获取价格数据
-async function getCachedPrice(symbol) {
-  try {
-    const stored = await new Promise(resolve => {
-      chrome.storage.local.get(['lastValidCryptoPrices'], (data) => {
-        resolve(data.lastValidCryptoPrices || {});
-      });
-    });
-    return stored[symbol];
-  } catch (error) {
-    console.warn('Failed to get cached price:', error);
-    return null;
-  }
-}
-
-// 辅助函数：检查缓存是否过期
-function isCacheStale(cachedData) {
-  const MAX_CACHE_AGE = 5 * 60 * 1000; // 5分钟缓存
-  return !cachedData || !cachedData.timestamp || (Date.now() - cachedData.timestamp) > MAX_CACHE_AGE;
-}
-
-// 辅助函数：保存价格到缓存
-async function savePriceToCache(symbol, data) {
-  try {
-    const stored = await new Promise(resolve => {
-      chrome.storage.local.get(['lastValidCryptoPrices'], (data) => {
-        resolve(data.lastValidCryptoPrices || {});
-      });
-    });
-    
-    stored[symbol] = {
-      timestamp: Date.now(),
-      data: data
-    };
-    
-    await new Promise(resolve => {
-      chrome.storage.local.set({ lastValidCryptoPrices: stored }, resolve);
-    });
-    
-    console.log(`Saved ${symbol} price to cache`);
-  } catch (error) {
-    console.warn('Failed to save price to cache:', error);
-  }
-}
-
-// 保存有效的价格数据到本地存储
-async function saveCryptoPriceToStorage(symbol, data) {
-  try {
-    const stored = await new Promise(resolve => {
-      chrome.storage.local.get(['lastValidCryptoPrices'], (data) => {
-        resolve(data.lastValidCryptoPrices || {});
-      });
-    });
-    
-    stored[symbol] = {
-      timestamp: Date.now(),
-      data: data
-    };
-    
-    await new Promise(resolve => {
-      chrome.storage.local.set({ lastValidCryptoPrices: stored }, resolve);
-    });
-    
-    console.log(`Saved ${symbol} price to storage`);
-  } catch (error) {
-    console.warn('Failed to save price to storage:', error);
-  }
-}
-
-// 获取模拟加密货币价格（支持多法币）
-function getMockCryptoPrice(symbol, vsCurrencies = ['usd', 'cny', 'jpy']) {
-  // 固定的备用价格（当 API 和缓存都失败时使用）
-  const baseUsd = symbol.toLowerCase() === 'btc' || symbol === 'bitcoin' ? 111816 : 
-                 (symbol.toLowerCase() === 'eth' || symbol === 'ethereum' ? 3954 : 0);
-  const usd = baseUsd;
-  const mock = { prices: {}, changes: {} };
-  
-  // 添加备用价格来源标记
-  mock.isBackup = true;
-
-  vsCurrencies.forEach(v => {
-    if (v === 'usd') {
-      mock.prices[v] = usd;
-      mock.changes[v] = 0.1; // 固定小幅上涨
-    } else if (v === 'cny') {
-      // 使用固定汇率：1 USD = 7.2 CNY
-      mock.prices[v] = Math.round(usd * 7.2 * 100) / 100;
-      mock.changes[v] = 0.1;
-    } else if (v === 'jpy') {
-      // 使用固定汇率：1 USD = 149.5 JPY
-      mock.prices[v] = Math.round(usd * 149.5 * 100) / 100;
-      mock.changes[v] = 0.1;
-    } else {
-      // 其他货币按USD计算
-      mock.prices[v] = usd;
-      mock.changes[v] = 0.1;
-    }
+/**
+ * Free：与 background 一致，只保留前 N 只。
+ * prune=true 时把超限项写回 storage，避免 Pro 过期后仍轮询全部。
+ */
+async function getEffectiveMonitoredStocks(options) {
+  const prune = !!(options && options.prune);
+  const data = await new Promise((resolve) => {
+    chrome.storage.sync.get('monitoredStocks', resolve);
   });
+  let full = Array.isArray(data.monitoredStocks) ? data.monitoredStocks.slice() : [];
+  full = full.filter((s) => isValidStockSymbol(normalizeStockSymbol(s.symbol)));
 
-  return mock;
+  let isPro = false;
+  let limit = typeof LICENSE_FREE_MONITOR_LIMIT === 'number' ? LICENSE_FREE_MONITOR_LIMIT : 3;
+  if (typeof getLicenseStatus === 'function') {
+    try {
+      const status = await getLicenseStatus();
+      isPro = !!status.isPro;
+      if (!isPro) {
+        const n = Number(status.monitorLimit);
+        if (Number.isFinite(n) && n > 0) limit = n;
+      }
+    } catch (e) { /* ignore */ }
+  }
+
+  if (isPro || full.length <= limit) {
+    return { list: full, truncated: false, isPro, limit };
+  }
+
+  const capped = full.slice(0, limit);
+  if (prune) {
+    await new Promise((resolve) => {
+      chrome.storage.sync.set({ monitoredStocks: capped }, resolve);
+    });
+  }
+  return { list: capped, truncated: true, isPro, limit };
 }
 
-// 实时更新股票价格显示
-async function updateRealTimeStockPrices() {
-  console.log('Starting real-time price update...');
-  
-  chrome.storage.sync.get('monitoredStocks', async function(data) {
-    const monitoredStocks = data.monitoredStocks || [];
-    console.log(`Found ${monitoredStocks.length} monitored stocks`);
-    
-    if (monitoredStocks.length === 0) {
-      console.log('No stocks to monitor');
-      return;
+/** 获取现价；失败返回 null（不再使用 mock） */
+async function fetchStockPrice(symbol) {
+  const sym = normalizeStockSymbol(symbol);
+  if (!isValidStockSymbol(sym)) return null;
+
+  const urls = [
+    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}`,
+    `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}`
+  ];
+
+  for (const url of urls) {
+    try {
+      const response = await fetch(url, { credentials: 'omit' });
+      if (!response.ok) continue;
+      const data = await response.json();
+      const price = parseYahooPrice(data);
+      if (price) return price;
+    } catch (e) {
+      // try next
     }
-    
-    for (const stock of monitoredStocks) {
-      try {
-        console.log(`Updating price for ${stock.symbol}...`);
-        const currentPrice = await fetchStockPrice(stock.symbol);
-        const priceElement = document.getElementById(`current-price-${stock.symbol}`);
-        
-        console.log(`Price element for ${stock.symbol}:`, priceElement);
-        console.log(`Current price for ${stock.symbol}:`, currentPrice);
-        
-        if (priceElement && currentPrice && currentPrice > 0) {
-          // 使用成本价格计算盈亏
-          const profitLoss = ((currentPrice - stock.costPrice) / stock.costPrice) * 100;
-          const profitLossColor = profitLoss >= 0 ? '#27ae60' : '#e74c3c';
-          const profitLossSymbol = profitLoss >= 0 ? '↗' : '↘';
-          const profitLossText = profitLoss >= 0 ? `+${profitLoss.toFixed(2)}%` : `${profitLoss.toFixed(2)}%`;
-          
-          const newContent = `
-            Current: $${currentPrice.toFixed(2)} 
+  }
+  return null;
+}
+
+async function updateRealTimeStockPrices() {
+  const { list: monitoredStocks } = await getEffectiveMonitoredStocks({ prune: true });
+  if (!monitoredStocks.length) return;
+
+  for (const stock of monitoredStocks) {
+    const sym = normalizeStockSymbol(stock.symbol);
+    if (!isValidStockSymbol(sym)) continue;
+    try {
+      const currentPrice = await fetchStockPrice(sym);
+      const priceElement = document.getElementById(`current-price-${sym}`);
+      const profitLossElement = document.getElementById(`profit-loss-${sym}`);
+      const stockItem = document.getElementById(`stock-${sym}`);
+
+      if (!(currentPrice > 0)) {
+        if (priceElement) {
+          priceElement.innerHTML = '<span style="color: #e74c3c;">行情暂不可用</span>';
+        }
+        continue;
+      }
+
+      const pnl = calcPnlPct(currentPrice, stock.costPrice);
+      const profitLossColor = pnl == null ? '#7f8c8d' : pnl >= 0 ? '#27ae60' : '#e74c3c';
+      const profitLossSymbol = pnl == null ? '' : pnl >= 0 ? '↗' : '↘';
+      const profitLossText =
+        pnl == null ? 'N/A' : pnl >= 0 ? `+${pnl.toFixed(2)}%` : `${pnl.toFixed(2)}%`;
+
+      if (priceElement) {
+        priceElement.innerHTML = `
+            Current: $${currentPrice.toFixed(2)}
             <span style="color: ${profitLossColor}; font-size: 0.9em;">
               ${profitLossSymbol} ${profitLossText}
             </span>
@@ -458,177 +189,43 @@ async function updateRealTimeStockPrices() {
               Last updated: ${new Date().toLocaleTimeString()}
             </small>
           `;
-          
-          priceElement.innerHTML = newContent;
-          
-          // 更新盈亏显示
-          const profitLossElement = document.getElementById(`profit-loss-${stock.symbol}`);
-          if (profitLossElement) {
-            const profitLossAmount = currentPrice - stock.costPrice;
-            const profitLossAmountText = profitLossAmount >= 0 ? `+$${profitLossAmount.toFixed(2)}` : `-$${Math.abs(profitLossAmount).toFixed(2)}`;
-            profitLossElement.innerHTML = `P&L: ${profitLossAmountText} (${profitLossText})`;
-            profitLossElement.style.color = profitLossColor;
-          }
-          
-          // 更新股票项的样式类
-          const stockItem = document.getElementById(`stock-${stock.symbol}`);
-          if (stockItem) {
-            stockItem.classList.remove('profit-positive', 'profit-negative', 'profit-neutral');
-            if (profitLoss > 0) {
-              stockItem.classList.add('profit-positive');
-            } else if (profitLoss < 0) {
-              stockItem.classList.add('profit-negative');
-            } else {
-              stockItem.classList.add('profit-neutral');
-            }
-          }
-          
-          console.log(`Updated price display for ${stock.symbol}: $${currentPrice.toFixed(2)} (P&L: ${profitLossText})`);
-          
-          // 添加价格变化动画
-          priceElement.style.transition = 'all 0.3s ease';
-          priceElement.style.transform = 'scale(1.05)';
-          setTimeout(() => {
-            priceElement.style.transform = 'scale(1)';
-          }, 300);
-        } else if (priceElement) {
-          priceElement.innerHTML = '<span style="color: #f39c12;">Loading price...</span>';
-          console.log(`Price element found but no valid price for ${stock.symbol}`);
+      }
+
+      if (profitLossElement) {
+        if (pnl == null) {
+          profitLossElement.textContent = 'P&L: 成本价无效';
+          profitLossElement.style.color = '#7f8c8d';
         } else {
-          console.log(`Price element not found for ${stock.symbol}`);
-        }
-      } catch (error) {
-        console.error(`Failed to update price for ${stock.symbol}:`, error);
-        const priceElement = document.getElementById(`current-price-${stock.symbol}`);
-        if (priceElement) {
-          priceElement.innerHTML = '<span style="color: #e74c3c;">Error loading price</span>';
+          const cost = safeCostPrice(stock.costPrice);
+          const amount = currentPrice - cost;
+          const amountText = amount >= 0 ? `+$${amount.toFixed(2)}` : `-$${Math.abs(amount).toFixed(2)}`;
+          profitLossElement.textContent = `P&L: ${amountText} (${profitLossText})`;
+          profitLossElement.style.color = profitLossColor;
         }
       }
+
+      if (stockItem) {
+        stockItem.classList.remove('profit-positive', 'profit-negative', 'profit-neutral');
+        if (pnl == null) stockItem.classList.add('profit-neutral');
+        else if (pnl > 0) stockItem.classList.add('profit-positive');
+        else if (pnl < 0) stockItem.classList.add('profit-negative');
+        else stockItem.classList.add('profit-neutral');
+      }
+    } catch (error) {
+      console.error(`Failed to update price for ${sym}:`, error);
+      const priceElement = document.getElementById(`current-price-${sym}`);
+      if (priceElement) {
+        priceElement.innerHTML = '<span style="color: #e74c3c;">Error loading price</span>';
+      }
     }
-  });
+  }
 }
 
-// 监控股票的函数
 function monitorStocks() {
-  // Get saved monitored stocks
-  chrome.storage.sync.get('monitoredStocks', function(data) {
-    const monitoredStocks = data.monitoredStocks || [];
-    monitoredStocks.forEach(async (stock) => {
-      const currentPrice = await fetchStockPrice(stock.symbol);
-      // 使用成本价格作为基准计算盈亏百分比
-      const profitLoss = ((currentPrice - stock.costPrice) / stock.costPrice) * 100;
-      
-      if (profitLoss >= stock.upperThreshold) {
-        sendNotification(`${stock.symbol} profit ${profitLoss.toFixed(2)}% (above ${stock.upperThreshold}% threshold)`);
-      } else if (profitLoss <= -stock.lowerThreshold) {
-        sendNotification(`${stock.symbol} loss ${Math.abs(profitLoss).toFixed(2)}% (below -${stock.lowerThreshold}% threshold)`);
-      }
-    });
-  });
+  // 阈值通知由 background service worker 负责；页面侧仅刷新展示
+  updateRealTimeStockPrices();
 }
 
-// 获取股票价格
-async function fetchStockPrice(symbol) {
-  try {
-    console.log(`Fetching stock price for ${symbol}...`);
-    
-    // 尝试多个API端点
-    const apis = [
-      {
-        name: 'Yahoo Finance API',
-        url: `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}`,
-        parser: (data) => {
-          if (data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta) {
-            return data.chart.result[0].meta.regularMarketPrice;
-          }
-          return null;
-        }
-      },
-      {
-        name: 'Yahoo Finance API (Alternative)',
-        url: `https://query2.finance.yahoo.com/v8/finance/chart/${symbol}`,
-        parser: (data) => {
-          if (data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta) {
-            return data.chart.result[0].meta.regularMarketPrice;
-          }
-          return null;
-        }
-      },
-      {
-        name: 'CORS Proxy Yahoo Finance',
-        url: `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com/v8/finance/chart/${symbol}`)}`,
-        parser: (data) => {
-          if (data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta) {
-            return data.chart.result[0].meta.regularMarketPrice;
-          }
-          return null;
-        }
-      }
-    ];
-
-    for (const api of apis) {
-      try {
-        console.log(`Trying ${api.name}...`);
-        const response = await fetch(api.url);
-        
-        if (!response.ok) {
-          console.warn(`${api.name} failed with status: ${response.status}`);
-          continue;
-        }
-        
-    const data = await response.json();
-        const price = api.parser(data);
-        
-        if (price && !isNaN(price) && price > 0) {
-          console.log(`Successfully fetched price for ${symbol}: $${price}`);
-          return price;
-        }
-      } catch (error) {
-        console.warn(`${api.name} failed:`, error.message);
-        continue;
-      }
-    }
-    
-    // 如果所有API都失败，返回模拟价格
-    console.warn(`All APIs failed for ${symbol}, using mock price`);
-    return getMockStockPrice(symbol);
-    
-  } catch (error) {
-    console.error('Failed to fetch stock price:', error);
-    return getMockStockPrice(symbol);
-  }
-}
-
-// 获取模拟股票价格（用于演示）
-function getMockStockPrice(symbol) {
-  const mockPrices = {
-    'AAPL': 175.50,
-    'GOOGL': 140.25,
-    'MSFT': 380.75,
-    'AMZN': 155.80,
-    'TSLA': 245.30,
-    'META': 320.45,
-    'NVDA': 425.60,
-    'NFLX': 485.20,
-    'SPY': 450.75,
-    'QQQ': 375.40,
-    '^GSPC': 4500.25,
-    '^DJI': 34500.50,
-    '^IXIC': 14200.75
-  };
-  
-  // 如果找到模拟价格，返回它
-  if (mockPrices[symbol.toUpperCase()]) {
-    return mockPrices[symbol.toUpperCase()];
-  }
-  
-  // 否则返回一个基于符号的随机价格
-  const basePrice = 100 + (symbol.length * 15);
-  const variation = (Math.random() - 0.5) * 20;
-  return Math.round((basePrice + variation) * 100) / 100;
-}
-
-// 发送通知
 function sendNotification(message) {
   chrome.runtime.sendMessage({ type: 'stockAlert', message: message });
 }
@@ -639,12 +236,13 @@ function sendNotification(message) {
  * @param {{ symbol: string, price?: number|null, direction?: string }} trade
  */
 async function ensureStockMonitoredFromDiscipline(trade) {
-  const symbol = String(trade.symbol || '').trim().toUpperCase();
-  if (!symbol) return { added: false, reason: 'empty' };
+  const symbol = normalizeStockSymbol(trade.symbol);
+  if (!isValidStockSymbol(symbol)) return { added: false, reason: 'invalid_symbol' };
 
-  const costFromTrade = trade.price != null && trade.price !== '' && !isNaN(Number(trade.price))
-    ? Number(trade.price)
-    : null;
+  const costFromTrade =
+    trade.price != null && trade.price !== '' && !isNaN(Number(trade.price))
+      ? Number(trade.price)
+      : null;
 
   function revealMonitorPanel() {
     const fold = document.getElementById('stock-monitor');
@@ -669,8 +267,7 @@ async function ensureStockMonitoredFromDiscipline(trade) {
     if (typeof canAddMonitoredStock === 'function') {
       return canAddMonitoredStock(currentCount);
     }
-    // 兜底：license.js 未加载时仍强制 Free 上限 3
-    const limit = (typeof LICENSE_FREE_MONITOR_LIMIT === 'number') ? LICENSE_FREE_MONITOR_LIMIT : 3;
+    const limit = typeof LICENSE_FREE_MONITOR_LIMIT === 'number' ? LICENSE_FREE_MONITOR_LIMIT : 3;
     if (currentCount >= limit) {
       return {
         ok: false,
@@ -686,7 +283,7 @@ async function ensureStockMonitoredFromDiscipline(trade) {
       chrome.storage.sync.get('monitoredStocks', resolve);
     });
     const monitoredStocks = data.monitoredStocks || [];
-    const existing = monitoredStocks.find((s) => s.symbol === symbol);
+    const existing = monitoredStocks.find((s) => normalizeStockSymbol(s.symbol) === symbol);
 
     if (existing) {
       if (trade.direction === 'buy' && costFromTrade != null && costFromTrade > 0) {
@@ -700,7 +297,6 @@ async function ensureStockMonitoredFromDiscipline(trade) {
       return { added: false, updated: false, reason: 'exists' };
     }
 
-    // 卖出且尚未监控：不新建监控条目（避免成本占位噪音）
     if (trade.direction === 'sell') {
       return { added: false, reason: 'skip_sell' };
     }
@@ -710,13 +306,13 @@ async function ensureStockMonitoredFromDiscipline(trade) {
       return { added: false, reason: 'quota', message: gate.message };
     }
 
-    const costPrice = (costFromTrade != null && costFromTrade > 0) ? costFromTrade : 1;
+    const costPrice = costFromTrade != null && costFromTrade > 0 ? costFromTrade : null;
     monitoredStocks.push({
       symbol,
-      costPrice,
+      costPrice: costPrice != null ? costPrice : 0,
       upperThreshold: 5,
       lowerThreshold: 5,
-      currentPrice: costPrice,
+      currentPrice: costPrice != null ? costPrice : 0,
       addedDate: new Date().toISOString(),
       source: 'discipline'
     });
@@ -729,12 +325,11 @@ async function ensureStockMonitoredFromDiscipline(trade) {
         if (!fetched || fetched <= 0) return;
         chrome.storage.sync.get('monitoredStocks', (d) => {
           const list = d.monitoredStocks || [];
-          const row = list.find((s) => s.symbol === symbol);
+          const row = list.find((s) => normalizeStockSymbol(s.symbol) === symbol);
           if (!row) return;
           row.currentPrice = fetched;
-          if (!row.costPrice || row.costPrice === 1) {
-            if (costFromTrade != null && costFromTrade > 0) row.costPrice = costFromTrade;
-            else row.costPrice = fetched;
+          if (!safeCostPrice(row.costPrice)) {
+            row.costPrice = costFromTrade != null && costFromTrade > 0 ? costFromTrade : fetched;
           }
           chrome.storage.sync.set({ monitoredStocks: list }, () => {
             if (typeof updateMonitoredStocksList === 'function') updateMonitoredStocksList();
@@ -749,7 +344,7 @@ async function ensureStockMonitoredFromDiscipline(trade) {
     return { added: true, reason: 'ok' };
   } catch (err) {
     console.error('ensureStockMonitoredFromDiscipline failed', err);
-    return { added: false, reason: 'error', message: String(err && err.message || err) };
+    return { added: false, reason: 'error', message: String((err && err.message) || err) };
   }
 }
 
@@ -757,15 +352,14 @@ if (typeof window !== 'undefined') {
   window.ensureStockMonitoredFromDiscipline = ensureStockMonitoredFromDiscipline;
 }
 
-// 添加股票监控的函数
 async function addStockMonitor() {
-  const symbol = document.getElementById('stock-symbol').value.trim().toUpperCase();
+  const symbol = normalizeStockSymbol(document.getElementById('stock-symbol').value);
   const costPrice = parseFloat(document.getElementById('cost-price').value);
   const upperThreshold = parseFloat(document.getElementById('upper-threshold').value);
   const lowerThreshold = parseFloat(document.getElementById('lower-threshold').value);
 
-  if (!symbol) {
-    alert('请输入股票代码（如 AAPL）');
+  if (!isValidStockSymbol(symbol)) {
+    alert('请输入有效股票代码（1–12 位字母/数字，可含 . ^）');
     return;
   }
 
@@ -789,25 +383,27 @@ async function addStockMonitor() {
   addButton.textContent = '添加中…';
   addButton.disabled = true;
 
-  chrome.storage.sync.get('monitoredStocks', async function(data) {
+  chrome.storage.sync.get('monitoredStocks', async (data) => {
     try {
       const monitoredStocks = data.monitoredStocks || [];
 
-      const existingStock = monitoredStocks.find(stock => stock.symbol === symbol);
+      const existingStock = monitoredStocks.find(
+        (stock) => normalizeStockSymbol(stock.symbol) === symbol
+      );
       if (existingStock) {
         alert(`${symbol} 已在监控列表中`);
         return;
       }
 
-      // Free 上限：优先走 license 校验，缺失时兜底 3 只
       let gate = null;
       if (typeof canAddMonitoredStock === 'function') {
         gate = await canAddMonitoredStock(monitoredStocks.length);
       } else {
-        const limit = (typeof LICENSE_FREE_MONITOR_LIMIT === 'number') ? LICENSE_FREE_MONITOR_LIMIT : 3;
-        gate = monitoredStocks.length >= limit
-          ? { ok: false, message: `Free 版最多监控 ${limit} 只股票。升级 Pro 可解除上限。` }
-          : { ok: true };
+        const limit = typeof LICENSE_FREE_MONITOR_LIMIT === 'number' ? LICENSE_FREE_MONITOR_LIMIT : 3;
+        gate =
+          monitoredStocks.length >= limit
+            ? { ok: false, message: `Free 版最多监控 ${limit} 只股票。升级 Pro 可解除上限。` }
+            : { ok: true };
       }
       if (!gate.ok) {
         alert(gate.message);
@@ -818,23 +414,24 @@ async function addStockMonitor() {
       const currentPrice = await fetchStockPrice(symbol);
 
       if (currentPrice && currentPrice > 0) {
-        const newStock = {
+        monitoredStocks.push({
           symbol,
           costPrice,
           upperThreshold,
           lowerThreshold,
           currentPrice,
           addedDate: new Date().toISOString()
-        };
+        });
 
-        monitoredStocks.push(newStock);
-
-        chrome.storage.sync.set({ monitoredStocks: monitoredStocks }, function() {
+        chrome.storage.sync.set({ monitoredStocks }, () => {
           updateMonitoredStocksList();
           if (typeof refreshLicenseUi === 'function') refreshLicenseUi();
           const profitLoss = ((currentPrice - costPrice) / costPrice) * 100;
-          const profitLossText = profitLoss >= 0 ? `+${profitLoss.toFixed(2)}%` : `${profitLoss.toFixed(2)}%`;
-          alert(`已添加 ${symbol}\n成本 $${costPrice.toFixed(2)} · 现价 $${currentPrice.toFixed(2)} · ${profitLossText}`);
+          const profitLossText =
+            profitLoss >= 0 ? `+${profitLoss.toFixed(2)}%` : `${profitLoss.toFixed(2)}%`;
+          alert(
+            `已添加 ${symbol}\n成本 $${costPrice.toFixed(2)} · 现价 $${currentPrice.toFixed(2)} · ${profitLossText}`
+          );
 
           document.getElementById('stock-symbol').value = '';
           document.getElementById('cost-price').value = '';
@@ -854,13 +451,24 @@ async function addStockMonitor() {
   });
 }
 
-// 更新监控股票列表
 function updateMonitoredStocksList() {
-  chrome.storage.sync.get('monitoredStocks', function(data) {
-    const monitoredStocks = data.monitoredStocks || [];
+  (async () => {
+    const { list: monitoredStocks, truncated, limit } = await getEffectiveMonitoredStocks({ prune: true });
     const ul = document.getElementById('monitored-stocks');
+    if (!ul) return;
+
     ul.innerHTML = '';
-    
+
+    if (truncated) {
+      const note = document.createElement('li');
+      note.className = 'monitor-quota-note';
+      note.textContent = `Free 最多监控 ${limit} 只，已自动保留列表前 ${limit} 只。升级 Pro 可解除上限。`;
+      note.style.fontStyle = 'italic';
+      note.style.color = '#b45309';
+      note.style.marginBottom = '8px';
+      ul.appendChild(note);
+    }
+
     if (monitoredStocks.length === 0) {
       const li = document.createElement('li');
       li.textContent = '暂无监控。可手动添加，或执行落账后自动加入。';
@@ -870,27 +478,38 @@ function updateMonitoredStocksList() {
       if (typeof refreshLicenseUi === 'function') refreshLicenseUi();
       return;
     }
-    
-    monitoredStocks.forEach((stock, index) => {
+
+    monitoredStocks.forEach((stock) => {
+      const sym = normalizeStockSymbol(stock.symbol);
+      if (!isValidStockSymbol(sym)) return;
+
       const li = document.createElement('li');
-      li.id = `stock-${stock.symbol}`;
+      li.id = `stock-${sym}`;
       li.className = 'stock-item';
       li.style.marginBottom = '8px';
       li.style.padding = '8px';
       li.style.border = '1px solid #ddd';
       li.style.borderRadius = '4px';
       li.style.backgroundColor = '#f9f9f9';
-      
+
+      const costText = safeCostPrice(stock.costPrice)
+        ? `$${Number(stock.costPrice).toFixed(2)}`
+        : 'N/A';
+      const upper = Number(stock.upperThreshold);
+      const lower = Number(stock.lowerThreshold);
+      const added = stock.addedDate ? new Date(stock.addedDate).toLocaleDateString() : 'Unknown';
+
       const stockInfo = document.createElement('div');
       stockInfo.innerHTML = `
-        <strong>${stock.symbol}</strong> - Cost Price: $${stock.costPrice ? stock.costPrice.toFixed(2) : 'N/A'}<br>
-        <span id="current-price-${stock.symbol}" style="font-weight: bold; color: #2c3e50;">Loading...</span><br>
-        <span id="profit-loss-${stock.symbol}" style="font-weight: bold;">P&L: Calculating...</span><br>
-        Upper: ${stock.upperThreshold}% | Lower: ${stock.lowerThreshold}%<br>
-        <small>Added: ${stock.addedDate ? new Date(stock.addedDate).toLocaleDateString() : 'Unknown'}</small>
+        <strong>${escapeHtml(sym)}</strong> - Cost Price: ${escapeHtml(costText)}<br>
+        <span id="current-price-${escapeHtml(sym)}" style="font-weight: bold; color: #2c3e50;">Loading...</span><br>
+        <span id="profit-loss-${escapeHtml(sym)}" style="font-weight: bold;">P&L: Calculating...</span><br>
+        Upper: ${escapeHtml(String(upper))}% | Lower: ${escapeHtml(String(lower))}%<br>
+        <small>Added: ${escapeHtml(added)}</small>
       `;
-      
+
       const removeButton = document.createElement('button');
+      removeButton.type = 'button';
       removeButton.textContent = 'Remove';
       removeButton.style.marginLeft = '10px';
       removeButton.style.padding = '4px 8px';
@@ -900,203 +519,64 @@ function updateMonitoredStocksList() {
       removeButton.style.border = 'none';
       removeButton.style.borderRadius = '3px';
       removeButton.style.cursor = 'pointer';
-      
-      removeButton.addEventListener('click', function() {
-        removeStockMonitor(index);
-      });
-      
+      removeButton.addEventListener('click', () => removeStockMonitor(sym));
+
       li.appendChild(stockInfo);
       li.appendChild(removeButton);
       ul.appendChild(li);
     });
-    
-    // 股票列表更新后，立即更新价格显示
+
     setTimeout(() => {
       updateRealTimeStockPrices();
     }, 100);
     if (typeof refreshLicenseUi === 'function') refreshLicenseUi();
-  });
+  })().catch((err) => console.error('updateMonitoredStocksList failed', err));
 }
 
-// 移除股票监控
-function removeStockMonitor(index) {
-  chrome.storage.sync.get('monitoredStocks', function(data) {
+/** 按 symbol 删除，避免列表刷新后 index 错位 */
+function removeStockMonitor(symbol) {
+  const sym = normalizeStockSymbol(symbol);
+  if (!isValidStockSymbol(sym)) return;
+
+  chrome.storage.sync.get('monitoredStocks', (data) => {
     const monitoredStocks = data.monitoredStocks || [];
-    const removedStock = monitoredStocks[index];
-    
-    if (confirm(`Are you sure you want to remove ${removedStock.symbol} from monitoring?`)) {
-      monitoredStocks.splice(index, 1);
-      chrome.storage.sync.set({ monitoredStocks: monitoredStocks }, function() {
-        updateMonitoredStocksList();
-        alert(`${removedStock.symbol} has been removed from monitoring.`);
-      });
-    }
+    const idx = monitoredStocks.findIndex((s) => normalizeStockSymbol(s.symbol) === sym);
+    if (idx < 0) return;
+
+    if (!confirm(`确定移除监控 ${sym}？`)) return;
+
+    monitoredStocks.splice(idx, 1);
+    chrome.storage.sync.set({ monitoredStocks }, () => {
+      updateMonitoredStocksList();
+    });
   });
 }
 
-// Market alerts
-async function checkMarketAlerts(force = false) {
-  const alertsList = document.getElementById('market-alerts');
-  if (alertsList) alertsList.innerHTML = '';
-
-  const API_KEY = 'YHIYFNYJQ9FB28B4';
-
-  // Constants for rate limiting/backoff
-  const ALERT_DEFAULT_MIN_INTERVAL_MS = 5 * 60 * 1000; // 5 minutes
-  const ALERT_OPEN_MIN_INTERVAL_MS = 2 * 60 * 1000;    // 2 minutes when market open
-  const ALERT_INITIAL_BACKOFF_MS = 60 * 1000;          // 1 minute
-  const ALERT_MAX_BACKOFF_MS = 60 * 60 * 1000;         // 1 hour
-  const JITTER_MS = 1000;                              // up to 1s jitter
-
-  // Promisified storage helpers
-  const storageGet = (keys) => new Promise(resolve => chrome.storage.local.get(keys, resolve));
-  const storageSet = (obj) => new Promise(resolve => chrome.storage.local.set(obj, resolve));
-
-  try {
-    const now = Date.now();
-    const stored = await storageGet(['marketAlertState']);
-    const state = stored.marketAlertState || { lastFetch: 0, backoffMs: 0, lastResponse: null };
-
-    // Choose base interval depending on market open state
-    const baseMinInterval = isMarketOpen() ? ALERT_OPEN_MIN_INTERVAL_MS : ALERT_DEFAULT_MIN_INTERVAL_MS;
-
-    // Effective wait includes current backoff
-    const effectiveInterval = baseMinInterval + (state.backoffMs || 0);
-
-    // Skip fetch if last fetch was recent, unless forced
-    if (!force && (now - state.lastFetch) < effectiveInterval) {
-      console.log(`Skipping market alerts fetch (within interval). Next allowed in ${Math.round((effectiveInterval - (now - state.lastFetch))/1000)}s`);
-      // If we have cached response, show it as fallback
-      if (state.lastResponse) renderAlerts(state.lastResponse, alertsList);
-      return;
-    }
-
-    // Build request (adjust to your endpoint as needed)
-    const url = `https://www.alphavantage.co/query?function=NEWS_SENTIMENT&apikey=${API_KEY}`;
-
-    // Timeout fetch pattern
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 15000);
-
-    const res = await fetch(url, { signal: controller.signal });
-    clearTimeout(timeout);
-
-    if (res.status === 429) {
-      // Rate limited -> increase backoff exponentially with jitter
-      const newBackoff = Math.min((state.backoffMs || ALERT_INITIAL_BACKOFF_MS) * 2, ALERT_MAX_BACKOFF_MS) + Math.floor(Math.random() * JITTER_MS);
-      const newState = { ...state, backoffMs: newBackoff, lastFetch: now };
-      await storageSet({ marketAlertState: newState });
-      console.warn('Rate limited by market alerts API. Backing off for', Math.round(newBackoff / 1000), 's');
-      // show cached data or a friendly message
-      if (state.lastResponse) {
-        renderAlerts(state.lastResponse, alertsList);
-        addAlertNote(alertsList, `API rate limit reached — using cached alerts. Next attempt in ~${Math.round(newBackoff/1000)}s`);
-      } else {
-        addAlertNote(alertsList, 'Unable to fetch market alerts: API rate limit reached. Will retry later.');
-      }
-      return;
-    }
-
-    if (!res.ok) {
-      throw new Error(`HTTP ${res.status}`);
-    }
-
-    const json = await res.json();
-
-    // Successful fetch -> reset backoff, store response and timestamp
-    const successState = { lastFetch: now, backoffMs: 0, lastResponse: json };
-    await storageSet({ marketAlertState: successState });
-
-    renderAlerts(json, alertsList);
-
-  } catch (error) {
-    console.error('Unable to fetch market alerts:', error);
-
-    // On error increase backoff slightly to avoid tight retry loops
-    const stored = await storageGet(['marketAlertState']);
-    const state = stored.marketAlertState || { lastFetch: 0, backoffMs: 0, lastResponse: null };
-    const newBackoff = Math.min((state.backoffMs || ALERT_INITIAL_BACKOFF_MS) * 1.5 + Math.floor(Math.random() * JITTER_MS), ALERT_MAX_BACKOFF_MS);
-    await storageSet({ marketAlertState: { ...state, backoffMs: newBackoff, lastFetch: Date.now() } });
-
-    // Fallback to cached response if any
-    if (state.lastResponse) {
-      renderAlerts(state.lastResponse, alertsList);
-      addAlertNote(alertsList, `Failed to refresh alerts — showing cached items. Next attempt in ~${Math.round(newBackoff/1000)}s`);
-    } else {
-      addAlertNote(alertsList, 'Unable to fetch market alerts due to network/API error. Will retry later.');
-    }
-  }
-
-  // Helper to render alerts into the list element
-  function renderAlerts(data, container) {
-    try {
-      // Adapt rendering to the actual API response shape
-      const items = Array.isArray(data.items) ? data.items : (data.feed || []);
-      if (!items || items.length === 0) {
-        addAlertNote(container, 'No market alerts available.');
-        return;
-      }
-      items.slice(0, 10).forEach(item => {
-        const li = document.createElement('li');
-        const title = item.title || item.headline || item.title_text || '';
-        const source = item.source || item.source_name || '';
-        const time = item.time_published || item.published_at || '';
-        li.textContent = `${title} ${source ? '['+source+']' : ''} ${time ? '('+time+')' : ''}`;
-        container.appendChild(li);
-      });
-    } catch (e) {
-      console.warn('Failed to render alerts', e);
-      addAlertNote(container, 'Failed to render alerts.');
-    }
-  }
-
-  // Small helper to add a single-note li
-  function addAlertNote(container, text) {
-    if (!container) return;
-    const note = document.createElement('li');
-    note.style.opacity = '0.9';
-    note.style.fontStyle = 'italic';
-    note.textContent = text;
-    container.appendChild(note);
-  }
-}
-
-// 智能财务回复系统
-function intelligentFinanceResponse() {
-  return '';
-}
-
-// Fallback responses in English
-function fallbackResponse() {
-  return '';
-}
-
-// 监听来自background script的消息
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
-  if (request.type === 'updateRealTimePrices') {
-    updateRealTimeStockPrices();
-  } else if (request.type === 'checkStockThresholds') {
-    monitorStocks();
-  } else if (request.type === 'updateMarketStatus') {
-    updateMarketStatus();
+  if (sender && sender.id && sender.id !== chrome.runtime.id) {
+    sendResponse({ ok: false });
+    return false;
   }
-  // crypto / news 已从产品面移除，忽略相关消息
+  if (request && request.type === 'updateRealTimePrices') {
+    updateRealTimeStockPrices();
+    sendResponse({ ok: true });
+  } else if (request && request.type === 'updateMarketStatus') {
+    updateMarketStatus();
+    sendResponse({ ok: true });
+  }
+  return false;
 });
 
-// 加密货币配置已移除（保留空对象避免遗留引用报错）
-const cryptoConfig = { lastUpdate: null, lastPrices: {}, isAutoUpdate: false };
-function isCryptoActiveHours() { return false; }
-function getCryptoUpdateInterval() { return 60000; }
-
-// 页面加载：仅保留价格监控（纪律模块由 discipline.js 自行初始化）
-document.addEventListener('DOMContentLoaded', function() {
+document.addEventListener('DOMContentLoaded', () => {
   if (typeof initLicenseUi === 'function') initLicenseUi();
-  monitorStocks();
   updateMonitoredStocksList();
   updateMarketStatus();
 
   setTimeout(() => {
     updateRealTimeStockPrices();
+    try {
+      chrome.runtime.sendMessage({ type: 'refreshPricesNow' });
+    } catch (e) { /* sw may be asleep */ }
   }, 1000);
 
   const addBtn = document.getElementById('add-stock');
@@ -1104,19 +584,19 @@ document.addEventListener('DOMContentLoaded', function() {
 
   const refreshBtn = document.getElementById('refresh-prices');
   if (refreshBtn) {
-    refreshBtn.addEventListener('click', function() {
+    refreshBtn.addEventListener('click', () => {
       updateRealTimeStockPrices();
+      try {
+        chrome.runtime.sendMessage({ type: 'refreshPricesNow' });
+      } catch (e) { /* ignore */ }
     });
   }
 });
 
-// 实时股票价格 — 每 30 秒
 setInterval(() => {
   updateRealTimeStockPrices();
 }, 30000);
 
-// 阈值检查 — 每 5 分钟
 setInterval(() => {
-  monitorStocks();
-}, 300000);
-
+  updateMarketStatus();
+}, 60000);

@@ -23,6 +23,27 @@ h1 {
   line-height: 1.45;
 }
 
+.app-footer {
+  text-align: center;
+  margin: 36px 0 12px;
+  font-size: 0.85em;
+  color: #64748b;
+}
+
+.app-footer a {
+  color: #2563eb;
+  text-decoration: none;
+}
+
+.app-footer a:hover {
+  text-decoration: underline;
+}
+
+.app-footer-sep {
+  margin: 0 8px;
+  color: #cbd5e1;
+}
+
 h2 {
   color: #34495e;
   border-bottom: 2px solid #3498db;

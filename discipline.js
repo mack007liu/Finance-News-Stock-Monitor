@@ -318,6 +318,16 @@ function disciplineEscapeHtml(str) {
     .replace(/"/g, '&quot;');
 }
 
+const DISCIPLINE_SYMBOL_RE = /^[A-Z0-9.^]{1,12}$/;
+
+function disciplineNormalizeSymbol(raw) {
+  return String(raw || '').trim().toUpperCase();
+}
+
+function disciplineIsValidSymbol(symbol) {
+  return DISCIPLINE_SYMBOL_RE.test(symbol);
+}
+
 function disciplineFormatTime(ts) {
   try {
     return new Date(ts).toLocaleString();
@@ -705,11 +715,12 @@ function renderDisciplineTrades(trades) {
     .map((t) => {
       const dir = t.direction === 'buy' ? '买入' : '卖出';
       const price = t.price != null && t.price !== '' ? ` @$${Number(t.price).toFixed(2)}` : '';
+      const motiveText = motiveLabels[t.motive] || t.motive;
       return `<li>
         <strong>${disciplineEscapeHtml(t.symbol)}</strong> ${dir} ${Number(t.positionPct).toFixed(1)}%${price}
-        · ${motiveLabels[t.motive] || t.motive} · 情绪${t.emotion}
-        · ${disciplineSessionLabel(t.marketSession)}
-        <span class="discipline-meta">${disciplineFormatTime(t.timestamp)}</span>
+        · ${disciplineEscapeHtml(motiveText)} · 情绪${disciplineEscapeHtml(t.emotion)}
+        · ${disciplineEscapeHtml(disciplineSessionLabel(t.marketSession))}
+        <span class="discipline-meta">${disciplineEscapeHtml(disciplineFormatTime(t.timestamp))}</span>
       </li>`;
     })
     .join('');
@@ -954,9 +965,9 @@ function renderDisciplineReview(trades, alerts, plans, options) {
     ? `<h4 class="discipline-review-sub">强制突破记录${isPro ? '（Pro 标红）' : ''}</h4>
       <ul class="discipline-review-forced">${review.forcedTrades.map((t) =>
         `<li class="discipline-forced-item${isPro ? ' highlight' : ''}">
-          <strong>${disciplineEscapeHtml(t.symbol)}</strong> ${t.direction}
-          · ${Number(t.positionPct).toFixed(1)}% · 情绪 ${t.emotion}
-          <span class="discipline-meta">${disciplineFormatTime(t.timestamp)}</span>
+          <strong>${disciplineEscapeHtml(t.symbol)}</strong> ${disciplineEscapeHtml(t.direction)}
+          · ${Number(t.positionPct).toFixed(1)}% · 情绪 ${disciplineEscapeHtml(t.emotion)}
+          <span class="discipline-meta">${disciplineEscapeHtml(disciplineFormatTime(t.timestamp))}</span>
         </li>`
       ).join('')}</ul>`
     : '';
@@ -1351,7 +1362,7 @@ function bindDisciplineEvents() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     hideDisciplineGate();
-    const symbol = String(document.getElementById('discipline-symbol').value || '').trim().toUpperCase();
+    const symbol = disciplineNormalizeSymbol(document.getElementById('discipline-symbol').value);
     const direction = document.getElementById('discipline-direction').value;
     const priceRaw = document.getElementById('discipline-price').value;
     const positionPct = Number(document.getElementById('discipline-position-pct').value);
@@ -1361,8 +1372,8 @@ function bindDisciplineEvents() {
     const sectorRow = document.getElementById('discipline-sector-row');
     const sectorManual = document.getElementById('discipline-sector-manual').value;
 
-    if (!symbol || !positionPct || positionPct <= 0) {
-      hint.textContent = '请填写有效的股票代码和仓位占比';
+    if (!disciplineIsValidSymbol(symbol) || !positionPct || positionPct <= 0) {
+      hint.textContent = '请填写有效股票代码（1–12 位）和仓位占比';
       return;
     }
 
@@ -1482,9 +1493,12 @@ function bindDisciplineEvents() {
   if (planForm) {
     planForm.addEventListener('submit', async (e) => {
       e.preventDefault();
-      const symbol = String(document.getElementById('plan-symbol').value || '').trim().toUpperCase();
+      const symbol = disciplineNormalizeSymbol(document.getElementById('plan-symbol').value);
       const maxPositionPct = Number(document.getElementById('plan-max-pct').value);
-      if (!symbol || !maxPositionPct) return;
+      if (!disciplineIsValidSymbol(symbol) || !maxPositionPct) {
+        alert('请填写有效股票代码与仓位上限');
+        return;
+      }
       await saveDisciplinePlan({
         symbol,
         direction: document.getElementById('plan-direction').value,

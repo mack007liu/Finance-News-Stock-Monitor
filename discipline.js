@@ -1,0 +1,1165 @@
+// 交易纪律检测模块 UI + 本地存储
+// 存储 key 均带 discipline 前缀，避免与现有 alerts / monitorStocks 冲突
+
+const DISCIPLINE_STORAGE_KEYS = {
+  trades: 'disciplineTrades',
+  positions: 'disciplinePositions',
+  rules: 'disciplineRules',
+  alerts: 'disciplineAlerts',
+  sectorMap: 'disciplineSectorMap',
+  plans: 'disciplinePlans'
+};
+
+const DISCIPLINE_TRADE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 保留最近 90 天明细
+
+/** @type {object|null} 内置行业映射，启动时加载 */
+let disciplineBuiltinSectorMap = null;
+
+function disciplineStorageGet(keys) {
+  return new Promise((resolve) => chrome.storage.local.get(keys, resolve));
+}
+
+function disciplineStorageSet(obj) {
+  return new Promise((resolve) => chrome.storage.local.set(obj, resolve));
+}
+
+async function loadDisciplineBuiltinSectorMap() {
+  if (disciplineBuiltinSectorMap) return disciplineBuiltinSectorMap;
+  try {
+    const url = chrome.runtime.getURL('symbolSectorMap.json');
+    const resp = await fetch(url);
+    if (!resp.ok) throw new Error('HTTP ' + resp.status);
+    disciplineBuiltinSectorMap = await resp.json();
+  } catch (err) {
+    console.error('Failed to load symbolSectorMap.json', err);
+    disciplineBuiltinSectorMap = {};
+  }
+  return disciplineBuiltinSectorMap;
+}
+
+async function loadDisciplineState() {
+  const data = await disciplineStorageGet([
+    DISCIPLINE_STORAGE_KEYS.trades,
+    DISCIPLINE_STORAGE_KEYS.positions,
+    DISCIPLINE_STORAGE_KEYS.rules,
+    DISCIPLINE_STORAGE_KEYS.alerts,
+    DISCIPLINE_STORAGE_KEYS.sectorMap,
+    DISCIPLINE_STORAGE_KEYS.plans
+  ]);
+  const builtin = await loadDisciplineBuiltinSectorMap();
+  return {
+    trades: data[DISCIPLINE_STORAGE_KEYS.trades] || [],
+    positions: data[DISCIPLINE_STORAGE_KEYS.positions] || {},
+    rules: window.DisciplineEngine.getMergedRules(data[DISCIPLINE_STORAGE_KEYS.rules]),
+    alerts: data[DISCIPLINE_STORAGE_KEYS.alerts] || [],
+    userSectorMap: data[DISCIPLINE_STORAGE_KEYS.sectorMap] || {},
+    builtinSectorMap: builtin,
+    plans: data[DISCIPLINE_STORAGE_KEYS.plans] || []
+  };
+}
+
+function pruneDisciplineTrades(trades) {
+  const cutoff = Date.now() - DISCIPLINE_TRADE_RETENTION_MS;
+  return (trades || []).filter((t) => t.timestamp >= cutoff);
+}
+
+async function saveDisciplineUserSector(symbol, sector) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym || !sector) return;
+  const data = await disciplineStorageGet([DISCIPLINE_STORAGE_KEYS.sectorMap]);
+  const map = Object.assign({}, data[DISCIPLINE_STORAGE_KEYS.sectorMap] || {});
+  map[sym] = sector;
+  await disciplineStorageSet({ [DISCIPLINE_STORAGE_KEYS.sectorMap]: map });
+  return map;
+}
+
+/**
+ * 预检（不落账）
+ */
+async function previewDisciplineTrade(formTrade) {
+  const state = await loadDisciplineState();
+  const trade = Object.assign({}, formTrade, {
+    id: formTrade.id || ('dt_preview_' + Date.now()),
+    symbol: String(formTrade.symbol || '').trim().toUpperCase(),
+    timestamp: formTrade.timestamp || Date.now()
+  });
+
+  let userSectorMap = state.userSectorMap;
+  if (formTrade.sectorManual) {
+    userSectorMap = Object.assign({}, userSectorMap, {
+      [trade.symbol]: formTrade.sectorManual
+    });
+  }
+
+  const result = window.DisciplineEngine.runChecks({
+    trade,
+    positions: state.positions,
+    trades: state.trades,
+    rules: state.rules,
+    userSectorMap,
+    builtinSectorMap: state.builtinSectorMap,
+    plans: state.plans
+  });
+
+  return { state, trade, result, userSectorMap };
+}
+
+/**
+ * 落账：写入 trades / positions / alerts
+ */
+async function commitDisciplineTrade(formTrade, options) {
+  const opts = options || {};
+  const preview = await previewDisciplineTrade(formTrade);
+  const state = preview.state;
+  const trade = preview.trade;
+  const result = preview.result;
+
+  if (formTrade.sectorManual) {
+    await saveDisciplineUserSector(trade.symbol, formTrade.sectorManual);
+  }
+
+  if (result.positionError) {
+    const blockAlerts = window.DisciplineEngine.buildAlertRecords(result.alerts, trade);
+    const alerts = blockAlerts.concat(state.alerts).slice(0, 200);
+    await disciplineStorageSet({ [DISCIPLINE_STORAGE_KEYS.alerts]: alerts });
+    return { ok: false, error: result.positionError, alerts: blockAlerts, trade: null, hardBlocked: true };
+  }
+
+  if (result.hardBlocked && !opts.forceOverride) {
+    return {
+      ok: false,
+      error: '存在 critical 纪律风险，已被执行器拦截。确认风险后可强制提交。',
+      alerts: window.DisciplineEngine.buildAlertRecords(result.alerts, trade),
+      trade: null,
+      hardBlocked: true,
+      preview: result
+    };
+  }
+
+  trade.id = 'dt_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+  if (opts.forceOverride) {
+    trade.forcedOverride = true;
+    trade.overrideNote = opts.overrideNote || '用户确认后强制提交';
+  }
+
+  const openPlan = (state.plans || [])
+    .filter(function (p) { return p.status === 'open' && String(p.symbol).toUpperCase() === trade.symbol; })
+    .sort(function (a, b) { return b.createdAt - a.createdAt; })[0];
+  if (openPlan) trade.planId = openPlan.id;
+
+  const trades = pruneDisciplineTrades(state.trades.concat([trade]));
+  const alertRecords = window.DisciplineEngine.buildAlertRecords(result.alerts, trade);
+  if (opts.forceOverride) {
+    alertRecords.unshift({
+      id: 'da_override_' + Date.now(),
+      level: 'critical',
+      title: '强制突破纪律门禁',
+      message: '用户在存在 critical 告警时强制提交了 ' + trade.symbol + ' 交易',
+      ruleId: 'forcedOverride',
+      priority: 0,
+      symbol: trade.symbol,
+      tradeId: trade.id,
+      timestamp: Date.now(),
+      read: false
+    });
+  }
+  const alerts = alertRecords.concat(state.alerts).slice(0, 200);
+
+  let plans = state.plans || [];
+  if (openPlan && opts.closePlanAfterFill) {
+    plans = plans.map(function (p) {
+      return p.id === openPlan.id
+        ? Object.assign({}, p, { status: 'closed', closedAt: Date.now(), filledTradeId: trade.id })
+        : p;
+    });
+  }
+
+  const payload = {};
+  payload[DISCIPLINE_STORAGE_KEYS.trades] = trades;
+  payload[DISCIPLINE_STORAGE_KEYS.positions] = result.nextPositions;
+  payload[DISCIPLINE_STORAGE_KEYS.alerts] = alerts;
+  payload[DISCIPLINE_STORAGE_KEYS.plans] = plans;
+  await disciplineStorageSet(payload);
+
+  return {
+    ok: true,
+    error: null,
+    alerts: alertRecords,
+    trade: trade,
+    projectedPct: result.projectedPct,
+    sector: result.sector,
+    hardBlocked: false
+  };
+}
+
+async function submitDisciplineTrade(formTrade) {
+  const preview = await previewDisciplineTrade(formTrade);
+  if (preview.result.hardBlocked) {
+    return {
+      ok: false,
+      error: '存在 critical 纪律风险，已被执行器拦截',
+      alerts: window.DisciplineEngine.buildAlertRecords(preview.result.alerts, preview.trade),
+      trade: null,
+      hardBlocked: true,
+      preview: preview.result
+    };
+  }
+  return commitDisciplineTrade(formTrade, { forceOverride: false, closePlanAfterFill: true });
+}
+
+async function saveDisciplinePlan(plan) {
+  const state = await loadDisciplineState();
+  const item = {
+    id: plan.id || ('dp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+    symbol: String(plan.symbol || '').trim().toUpperCase(),
+    direction: plan.direction || 'buy',
+    maxPositionPct: Number(plan.maxPositionPct),
+    maxEmotion: Number(plan.maxEmotion) || 3,
+    allowedMotives: plan.allowedMotives || ['dip', 'rebalance', 'takeProfit', 'stopLoss'],
+    note: plan.note || '',
+    status: 'open',
+    createdAt: Date.now()
+  };
+  const plans = [item].concat(state.plans || []).slice(0, 100);
+  const payload = {};
+  payload[DISCIPLINE_STORAGE_KEYS.plans] = plans;
+  await disciplineStorageSet(payload);
+  return item;
+}
+
+async function closeDisciplinePlan(planId) {
+  const state = await loadDisciplineState();
+  const plans = (state.plans || []).map(function (p) {
+    return p.id === planId ? Object.assign({}, p, { status: 'closed', closedAt: Date.now() }) : p;
+  });
+  const payload = {};
+  payload[DISCIPLINE_STORAGE_KEYS.plans] = plans;
+  await disciplineStorageSet(payload);
+}
+
+async function saveDisciplineRules(partialRules) {
+  const state = await loadDisciplineState();
+  const merged = window.DisciplineEngine.getMergedRules(
+    Object.assign({}, state.rules, partialRules)
+  );
+  await disciplineStorageSet({ [DISCIPLINE_STORAGE_KEYS.rules]: merged });
+  return merged;
+}
+
+async function markDisciplineAlertsRead() {
+  const state = await loadDisciplineState();
+  const alerts = (state.alerts || []).map((a) => Object.assign({}, a, { read: true }));
+  await disciplineStorageSet({ [DISCIPLINE_STORAGE_KEYS.alerts]: alerts });
+}
+
+// ---------- UI ----------
+
+function disciplineEscapeHtml(str) {
+  return String(str == null ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function disciplineFormatTime(ts) {
+  try {
+    return new Date(ts).toLocaleString();
+  } catch (e) {
+    return String(ts);
+  }
+}
+
+function disciplineSessionLabel(session) {
+  if (session === 'preMarket') return '盘前';
+  if (session === 'afterHours') return '盘后';
+  return '盘中';
+}
+
+function buildDisciplineShellHtml() {
+  return `
+    <h2>纪律执行器</h2>
+    <p class="discipline-executor-tagline">先计划 → 预检门禁 → 再落账。本地记账，非券商同步；critical 默认硬拦截。</p>
+    <div id="discipline-health" class="discipline-health" aria-live="polite">
+      <div class="discipline-health-score" id="discipline-health-score">--</div>
+      <div class="discipline-health-meta">
+        <div class="discipline-health-title">纪律健康度</div>
+        <div id="discipline-health-label" class="discipline-health-label">加载中…</div>
+        <div id="discipline-health-detail" class="discipline-health-detail"></div>
+      </div>
+    </div>
+    <div class="discipline-tabs" role="tablist">
+      <button type="button" class="discipline-tab active" data-tab="record">执行</button>
+      <button type="button" class="discipline-tab" data-tab="plan">计划</button>
+      <button type="button" class="discipline-tab" data-tab="alerts">告警<span id="discipline-alert-badge" class="discipline-tab-badge" hidden>0</span></button>
+      <button type="button" class="discipline-tab" data-tab="review">复盘</button>
+      <button type="button" class="discipline-tab" data-tab="rules">规则</button>
+    </div>
+
+    <div class="discipline-panel active" data-panel="record">
+      <form id="discipline-trade-form" autocomplete="off">
+        <div class="discipline-form-row">
+          <label>股票代码
+            <input type="text" id="discipline-symbol" placeholder="如 AAPL" required maxlength="12">
+          </label>
+          <label>方向
+            <select id="discipline-direction" required>
+              <option value="buy">买入（开仓/加仓）</option>
+              <option value="sell">卖出（减仓/平仓）</option>
+            </select>
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>成交价（可选）
+            <input type="number" id="discipline-price" placeholder="可留空" step="0.01" min="0">
+          </label>
+          <label>仓位占比 %（必填）
+            <input type="number" id="discipline-position-pct" placeholder="占账户总资产 %" step="0.1" min="0.1" max="100" required>
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>操作动机
+            <select id="discipline-motive" required>
+              <option value="dip">逢低</option>
+              <option value="chase">追涨</option>
+              <option value="stopLoss">止损</option>
+              <option value="takeProfit">止盈</option>
+              <option value="news">消息驱动</option>
+              <option value="rebalance">再平衡</option>
+            </select>
+          </label>
+          <label>情绪自评 (1冷静–5亢奋/恐慌)
+            <input type="number" id="discipline-emotion" min="1" max="5" value="2" required>
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>市场时段（美东，可手动修正）
+            <select id="discipline-market-session" style="height: 38px;">
+              <option value="regular">盘中</option>
+              <option value="preMarket">盘前</option>
+              <option value="afterHours">盘后</option>
+            </select>
+          </label>
+        </div>
+        <div id="discipline-sector-row" class="discipline-form-row" hidden>
+          <label>行业分类（未知代码需手动选择）
+            <select id="discipline-sector-manual" style="height: 38px;">
+              <option value="">请选择行业</option>
+              <option value="科技">科技</option>
+              <option value="医疗">医疗</option>
+              <option value="金融">金融</option>
+              <option value="能源">能源</option>
+              <option value="消费">消费</option>
+              <option value="工业">工业</option>
+              <option value="通讯">通讯</option>
+              <option value="公用事业">公用事业</option>
+              <option value="房地产">房地产</option>
+              <option value="原材料">原材料</option>
+              <option value="其他">其他</option>
+            </select>
+          </label>
+        </div>
+        <p id="discipline-sector-known" class="discipline-sector-known"></p>
+        <p id="discipline-plan-hint" class="discipline-plan-hint"></p>
+        <p id="discipline-form-hint" class="discipline-hint"></p>
+        <button type="submit" id="discipline-submit">预检并执行</button>
+      </form>
+
+      <div id="discipline-gate" class="discipline-gate" hidden>
+        <div class="discipline-gate-title">⛔ 执行器硬拦截</div>
+        <div id="discipline-gate-body"></div>
+        <p class="discipline-gate-cool">冷静倒计时：<span id="discipline-gate-timer">15</span>s 后可强制提交</p>
+        <label class="discipline-checkbox-label">
+          <input type="checkbox" id="discipline-gate-ack" disabled>
+          我已知晓 critical 风险，仍要强制落账（会计入违规）
+        </label>
+        <div class="discipline-gate-actions">
+          <button type="button" id="discipline-gate-cancel">取消</button>
+          <button type="button" id="discipline-gate-force" disabled>强制提交</button>
+        </div>
+      </div>
+
+      <div id="discipline-submit-result" class="discipline-submit-result" hidden></div>
+
+      <details class="discipline-fold" id="discipline-positions-fold">
+        <summary>模拟持仓 <span id="discipline-positions-count" class="discipline-fold-count"></span></summary>
+        <ul id="discipline-positions-list"></ul>
+      </details>
+
+      <details class="discipline-fold" id="discipline-trades-fold">
+        <summary>最近交易 <span id="discipline-trades-count" class="discipline-fold-count"></span></summary>
+        <ul id="discipline-trades-list"></ul>
+      </details>
+    </div>
+
+    <div class="discipline-panel" data-panel="plan">
+      <p class="discipline-hint">先写计划再执行。默认要求该标的有 open 计划，否则预检会 critical 拦截。</p>
+      <form id="discipline-plan-form">
+        <div class="discipline-form-row">
+          <label>标的
+            <input type="text" id="plan-symbol" required maxlength="12" placeholder="AAPL">
+          </label>
+          <label>计划方向
+            <select id="plan-direction">
+              <option value="buy">买入</option>
+              <option value="sell">卖出</option>
+              <option value="any">不限</option>
+            </select>
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>最大仓位 %
+            <input type="number" id="plan-max-pct" required step="0.1" min="0.1" max="100" value="10">
+          </label>
+          <label>情绪上限 (1-5)
+            <input type="number" id="plan-max-emotion" min="1" max="5" value="3">
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>备注（可选）
+            <input type="text" id="plan-note" placeholder="例如：只做回踩均线，不追高">
+          </label>
+        </div>
+        <button type="submit">创建计划</button>
+      </form>
+      <h3>有效计划</h3>
+      <ul id="discipline-plans-list"></ul>
+    </div>
+
+    <div class="discipline-panel" data-panel="alerts">
+      <div class="discipline-alerts-toolbar">
+        <span id="discipline-unread-hint" class="discipline-unread-hint"></span>
+        <button type="button" id="discipline-mark-read">全部标为已读</button>
+      </div>
+      <ul id="discipline-alerts-list"></ul>
+    </div>
+
+    <div class="discipline-panel" data-panel="review">
+      <div id="discipline-review-box" class="discipline-review-box"></div>
+    </div>
+
+    <div class="discipline-panel" data-panel="rules">
+      <p class="discipline-hint">执行器规则可配置。建议保持「critical 硬拦截」与「必须先有计划」开启。</p>
+      <form id="discipline-rules-form">
+        <h3>执行器门禁</h3>
+        <div class="discipline-form-row">
+          <label class="discipline-checkbox-label">critical 硬拦截
+            <input type="checkbox" id="rule-hardBlockOnCritical">
+          </label>
+          <label class="discipline-checkbox-label">必须先有交易计划
+            <input type="checkbox" id="rule-requireTradePlan">
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>强制提交冷静秒数
+            <input type="number" id="rule-confirmCooldownSeconds" step="1" min="0" max="120">
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>单标的仓位上限 %
+            <input type="number" id="rule-singlePositionCapPct" step="0.1" min="1" max="100">
+          </label>
+          <label>行业集中度上限 %
+            <input type="number" id="rule-sectorCapPct" step="0.1" min="1" max="100">
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>止损参考线 %（负数）
+            <input type="number" id="rule-stopLossPct" step="0.1" max="0">
+          </label>
+          <label>止盈参考线 %
+            <input type="number" id="rule-takeProfitPct" step="0.1" min="0">
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>情绪告警阈值 (1-5)
+            <input type="number" id="rule-emotionAlertThreshold" min="1" max="5">
+          </label>
+          <label>加仓冷静期（小时）
+            <input type="number" id="rule-cooldownHours" step="0.5" min="0">
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>盘前盘后仓位预警 %
+            <input type="number" id="rule-afterHoursSizeWarningPct" step="0.1" min="0">
+          </label>
+          <label>越跌越补浮亏阈值 %（负数）
+            <input type="number" id="rule-averagingDownDropPct" step="0.1" max="0">
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label>报复性交易冷静期（分钟）
+            <input type="number" id="rule-revengeTradeCooldownMinutes" step="1" min="0">
+          </label>
+          <label>单日交易笔数上限
+            <input type="number" id="rule-maxDailyTrades" step="1" min="1">
+          </label>
+        </div>
+        <h3>PDT 账户设置</h3>
+        <div class="discipline-form-row">
+          <label class="discipline-checkbox-label">保证金账户（Margin）
+            <input type="checkbox" id="rule-isMarginAccount">
+          </label>
+          <label>账户净值（USD）
+            <input type="number" id="rule-pdtAccountEquity" step="100" min="0">
+          </label>
+        </div>
+        <div class="discipline-form-row">
+          <label class="discipline-checkbox-label">启用 PDT 检测
+            <input type="checkbox" id="rule-pdtEnabled">
+          </label>
+          <label>PDT 回看交易日数
+            <input type="number" id="rule-pdtLookbackTradingDays" step="1" min="1" max="10">
+          </label>
+        </div>
+        <button type="submit">保存规则</button>
+        <p id="discipline-rules-saved" class="discipline-hint" hidden>已保存</p>
+      </form>
+    </div>
+  `;
+}
+
+function switchDisciplineTab(tabName) {
+  document.querySelectorAll('.discipline-tab').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-tab') === tabName);
+  });
+  document.querySelectorAll('.discipline-panel').forEach((panel) => {
+    panel.classList.toggle('active', panel.getAttribute('data-panel') === tabName);
+  });
+}
+
+function renderDisciplinePositions(positions, userSectorMap, builtinSectorMap) {
+  const ul = document.getElementById('discipline-positions-list');
+  const countEl = document.getElementById('discipline-positions-count');
+  if (!ul) return;
+  const entries = Object.keys(positions || {}).map((k) => positions[k]);
+  if (countEl) {
+    countEl.textContent = entries.length ? `(${entries.length})` : '(空)';
+  }
+  if (entries.length === 0) {
+    ul.innerHTML = '<li class="discipline-empty">暂无持仓</li>';
+    return;
+  }
+  ul.innerHTML = entries
+    .sort((a, b) => b.positionPct - a.positionPct)
+    .map((p) => {
+      const cost = p.avgCost != null ? ` · 成本 $${Number(p.avgCost).toFixed(2)}` : '';
+      const sector = window.DisciplineEngine.resolveSector(
+        p.symbol,
+        userSectorMap || {},
+        builtinSectorMap || {}
+      ).sector;
+      return `<li><strong>${disciplineEscapeHtml(p.symbol)}</strong> ${p.positionPct.toFixed(1)}% · ${disciplineEscapeHtml(sector)}${cost}</li>`;
+    })
+    .join('');
+}
+
+function renderDisciplineTrades(trades) {
+  const ul = document.getElementById('discipline-trades-list');
+  const countEl = document.getElementById('discipline-trades-count');
+  if (!ul) return;
+  const list = (trades || []).slice().sort((a, b) => b.timestamp - a.timestamp).slice(0, 20);
+  if (countEl) {
+    const total = (trades || []).length;
+    countEl.textContent = total ? `(近${list.length}/${total})` : '(空)';
+  }
+  if (list.length === 0) {
+    ul.innerHTML = '<li class="discipline-empty">暂无交易记录</li>';
+    return;
+  }
+  const motiveLabels = window.DisciplineEngine.MOTIVE_LABELS;
+  ul.innerHTML = list
+    .map((t) => {
+      const dir = t.direction === 'buy' ? '买入' : '卖出';
+      const price = t.price != null && t.price !== '' ? ` @$${Number(t.price).toFixed(2)}` : '';
+      return `<li>
+        <strong>${disciplineEscapeHtml(t.symbol)}</strong> ${dir} ${Number(t.positionPct).toFixed(1)}%${price}
+        · ${motiveLabels[t.motive] || t.motive} · 情绪${t.emotion}
+        · ${disciplineSessionLabel(t.marketSession)}
+        <span class="discipline-meta">${disciplineFormatTime(t.timestamp)}</span>
+      </li>`;
+    })
+    .join('');
+}
+
+/**
+ * 告警呈现：显著展示优先级最高的 1-2 条；critical 无论如何都显著展示；其余收纳
+ * info 级「通过」单独出现时正常展示；与更高优先级并存时优先收纳
+ */
+function pickDisciplineFeaturedAlerts(alerts) {
+  const sorted = (alerts || []).slice().sort((a, b) => a.priority - b.priority);
+  const critical = sorted.filter((a) => a.level === 'critical');
+  const featured = critical.slice();
+
+  sorted.forEach((a) => {
+    if (a.level === 'critical') return;
+    if (a.level === 'info' && a.ruleId === 'ok' && featured.length > 0) return;
+    if (featured.length < 2) featured.push(a);
+  });
+
+  if (featured.length === 0) {
+    return { featured: sorted.slice(0, 2), collapsed: sorted.slice(2) };
+  }
+  const featuredSet = new Set(featured);
+  const collapsed = sorted.filter((a) => !featuredSet.has(a));
+  return { featured, collapsed };
+}
+
+function alertLevelClass(level) {
+  if (level === 'critical') return 'discipline-alert-critical';
+  if (level === 'warning') return 'discipline-alert-warning';
+  return 'discipline-alert-info';
+}
+
+function renderAlertItemHtml(a) {
+  const unread = a.read === false ? ' discipline-alert-unread' : '';
+  return `<li class="${alertLevelClass(a.level)}${unread}">
+    <strong>${disciplineEscapeHtml(a.title)}</strong>
+    <span class="discipline-alert-level">${disciplineEscapeHtml(a.level)}</span>
+    <div>${disciplineEscapeHtml(a.message)}</div>
+    <span class="discipline-meta">${disciplineFormatTime(a.timestamp)}${a.read === false ? ' · 未读' : ''}</span>
+  </li>`;
+}
+
+function showDisciplineSubmitResult(alertRecords) {
+  const box = document.getElementById('discipline-submit-result');
+  if (!box) return;
+  if (!alertRecords || alertRecords.length === 0) {
+    box.hidden = true;
+    return;
+  }
+  const { featured, collapsed } = pickDisciplineFeaturedAlerts(alertRecords);
+  let html = '<div class="discipline-result-title">本次检测结果</div><ul class="discipline-result-list">';
+  html += featured.map(renderAlertItemHtml).join('');
+  html += '</ul>';
+  if (collapsed.length > 0) {
+    html += `<details class="discipline-more-alerts"><summary>查看全部 ${alertRecords.length} 条提醒</summary><ul>`;
+    html += alertRecords.map(renderAlertItemHtml).join('');
+    html += '</ul></details>';
+  }
+  box.innerHTML = html;
+  box.hidden = false;
+}
+
+function countDisciplineUnread(alerts) {
+  return (alerts || []).filter((a) => a && a.read === false && a.ruleId !== 'ok').length;
+}
+
+function updateDisciplineAlertBadges(alerts) {
+  const unread = countDisciplineUnread(alerts);
+  const tabBadge = document.getElementById('discipline-alert-badge');
+  if (tabBadge) {
+    if (unread > 0) {
+      tabBadge.hidden = false;
+      tabBadge.textContent = unread > 99 ? '99+' : String(unread);
+    } else {
+      tabBadge.hidden = true;
+    }
+  }
+  const hint = document.getElementById('discipline-unread-hint');
+  if (hint) {
+    hint.textContent = unread > 0 ? `未读 ${unread} 条` : '全部已读';
+  }
+
+  // 插件图标角标（需 manifest action；失败时静默忽略）
+  try {
+    if (chrome.action && chrome.action.setBadgeText) {
+      chrome.action.setBadgeText({ text: unread > 0 ? (unread > 99 ? '99+' : String(unread)) : '' });
+      chrome.action.setBadgeBackgroundColor({ color: '#e74c3c' });
+    }
+  } catch (e) {
+    // ignore
+  }
+}
+
+function renderDisciplineHealth(trades, alerts) {
+  const scoreEl = document.getElementById('discipline-health-score');
+  const labelEl = document.getElementById('discipline-health-label');
+  const detailEl = document.getElementById('discipline-health-detail');
+  const wrap = document.getElementById('discipline-health');
+  if (!scoreEl || !window.DisciplineEngine.calcHealthScore) return;
+
+  const health = window.DisciplineEngine.calcHealthScore(trades, alerts, 30);
+  scoreEl.textContent = String(health.score);
+  if (labelEl) labelEl.textContent = health.label;
+  if (detailEl) {
+    detailEl.textContent = health.sampleSize === 0
+      ? '完成交易记录后将根据近 30 笔评估'
+      : `近 ${health.sampleSize} 笔中 ${health.badCount} 笔触发 warning/critical`;
+  }
+  if (wrap) {
+    wrap.classList.remove('health-good', 'health-mid', 'health-low');
+    if (health.score >= 70) wrap.classList.add('health-good');
+    else if (health.score >= 40) wrap.classList.add('health-mid');
+    else wrap.classList.add('health-low');
+  }
+}
+
+function renderDisciplineAlerts(alerts) {
+  const ul = document.getElementById('discipline-alerts-list');
+  if (!ul) return;
+  const list = (alerts || []).slice().sort((a, b) => b.timestamp - a.timestamp).slice(0, 50);
+  updateDisciplineAlertBadges(alerts);
+  if (list.length === 0) {
+    ul.innerHTML = '<li class="discipline-empty">暂无告警</li>';
+    return;
+  }
+  ul.innerHTML = list.map(renderAlertItemHtml).join('');
+}
+
+function fillDisciplineRulesForm(rules) {
+  const map = {
+    'rule-singlePositionCapPct': 'singlePositionCapPct',
+    'rule-sectorCapPct': 'sectorCapPct',
+    'rule-stopLossPct': 'stopLossPct',
+    'rule-takeProfitPct': 'takeProfitPct',
+    'rule-emotionAlertThreshold': 'emotionAlertThreshold',
+    'rule-cooldownHours': 'cooldownHours',
+    'rule-afterHoursSizeWarningPct': 'afterHoursSizeWarningPct',
+    'rule-averagingDownDropPct': 'averagingDownDropPct',
+    'rule-revengeTradeCooldownMinutes': 'revengeTradeCooldownMinutes',
+    'rule-maxDailyTrades': 'maxDailyTrades',
+    'rule-pdtAccountEquity': 'pdtAccountEquity',
+    'rule-pdtLookbackTradingDays': 'pdtLookbackTradingDays',
+    'rule-confirmCooldownSeconds': 'confirmCooldownSeconds'
+  };
+  Object.keys(map).forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) el.value = rules[map[id]];
+  });
+  const marginEl = document.getElementById('rule-isMarginAccount');
+  if (marginEl) marginEl.checked = !!rules.isMarginAccount;
+  const pdtEl = document.getElementById('rule-pdtEnabled');
+  if (pdtEl) pdtEl.checked = rules.pdtEnabled !== false;
+  const hardEl = document.getElementById('rule-hardBlockOnCritical');
+  if (hardEl) hardEl.checked = rules.hardBlockOnCritical !== false;
+  const reqPlanEl = document.getElementById('rule-requireTradePlan');
+  if (reqPlanEl) reqPlanEl.checked = rules.requireTradePlan !== false;
+}
+
+function renderDisciplinePlans(plans) {
+  const ul = document.getElementById('discipline-plans-list');
+  if (!ul) return;
+  const open = (plans || []).filter((p) => p.status === 'open');
+  if (open.length === 0) {
+    ul.innerHTML = '<li class="discipline-empty">暂无有效计划 — 请先创建</li>';
+    return;
+  }
+  ul.innerHTML = open
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .map((p) => {
+      const dir = p.direction === 'any' ? '不限' : (p.direction === 'buy' ? '买入' : '卖出');
+      return `<li>
+        <strong>${disciplineEscapeHtml(p.symbol)}</strong> ${dir}
+        · 上限 ${Number(p.maxPositionPct).toFixed(1)}% · 情绪≤${p.maxEmotion}
+        ${p.note ? ' · ' + disciplineEscapeHtml(p.note) : ''}
+        <span class="discipline-meta">${disciplineFormatTime(p.createdAt)}</span>
+        <button type="button" class="discipline-plan-close" data-plan-id="${disciplineEscapeHtml(p.id)}">关闭计划</button>
+      </li>`;
+    })
+    .join('');
+}
+
+function renderDisciplineReview(trades, alerts, plans) {
+  const box = document.getElementById('discipline-review-box');
+  if (!box) return;
+  const weekMs = 7 * 24 * 60 * 60 * 1000;
+  const since = Date.now() - weekMs;
+  const weekTrades = (trades || []).filter((t) => t.timestamp >= since);
+  const weekAlerts = (alerts || []).filter((a) => a.timestamp >= since && a.ruleId !== 'ok');
+  const critical = weekAlerts.filter((a) => a.level === 'critical').length;
+  const warning = weekAlerts.filter((a) => a.level === 'warning').length;
+  const forced = weekTrades.filter((t) => t.forcedOverride).length;
+  const openPlans = (plans || []).filter((p) => p.status === 'open').length;
+  const health = window.DisciplineEngine.calcHealthScore(trades, alerts, 30);
+  const motiveCount = {};
+  weekTrades.forEach((t) => {
+    motiveCount[t.motive] = (motiveCount[t.motive] || 0) + 1;
+  });
+  const motiveLines = Object.keys(motiveCount)
+    .map((k) => `${window.DisciplineEngine.MOTIVE_LABELS[k] || k} ${motiveCount[k]}次`)
+    .join(' · ') || '无';
+
+  box.innerHTML = `
+    <h3>近 7 日复盘</h3>
+    <ul class="discipline-review-stats">
+      <li><strong>${weekTrades.length}</strong> 笔成交记录</li>
+      <li><strong>${critical}</strong> 条 critical · <strong>${warning}</strong> 条 warning</li>
+      <li><strong>${forced}</strong> 次强制突破门禁</li>
+      <li>当前 open 计划 <strong>${openPlans}</strong> 个</li>
+      <li>健康度 <strong>${health.score}</strong>（${health.label}）</li>
+    </ul>
+    <p><strong>动机分布：</strong>${disciplineEscapeHtml(motiveLines)}</p>
+    <p class="discipline-meta">复盘目的：看清情绪化与违规频率，而不是追求交易次数。</p>
+  `;
+}
+
+async function refreshDisciplinePlanHint() {
+  const el = document.getElementById('discipline-plan-hint');
+  const symbolInput = document.getElementById('discipline-symbol');
+  if (!el || !symbolInput) return;
+  const symbol = String(symbolInput.value || '').trim().toUpperCase();
+  if (!symbol) {
+    el.textContent = '';
+    return;
+  }
+  const state = await loadDisciplineState();
+  const open = (state.plans || []).find(
+    (p) => p.status === 'open' && String(p.symbol).toUpperCase() === symbol
+  );
+  if (open) {
+    const dir = open.direction === 'any' ? '不限' : (open.direction === 'buy' ? '买' : '卖');
+    el.textContent = `已匹配计划：${open.symbol} ${dir} / 仓位≤${open.maxPositionPct}% / 情绪≤${open.maxEmotion}`;
+    el.className = 'discipline-plan-hint ok';
+  } else if (state.rules.requireTradePlan !== false) {
+    el.textContent = `尚无 ${symbol} 的有效计划 — 请先到「计划」页创建，否则将被硬拦截`;
+    el.className = 'discipline-plan-hint warn';
+  } else {
+    el.textContent = '';
+  }
+}
+
+let _disciplinePendingTrade = null;
+let _disciplineGateTimer = null;
+
+function hideDisciplineGate() {
+  const gate = document.getElementById('discipline-gate');
+  if (gate) gate.hidden = true;
+  _disciplinePendingTrade = null;
+  if (_disciplineGateTimer) {
+    clearInterval(_disciplineGateTimer);
+    _disciplineGateTimer = null;
+  }
+}
+
+function showDisciplineGate(trade, previewResult) {
+  const gate = document.getElementById('discipline-gate');
+  const body = document.getElementById('discipline-gate-body');
+  const timerEl = document.getElementById('discipline-gate-timer');
+  const ack = document.getElementById('discipline-gate-ack');
+  const forceBtn = document.getElementById('discipline-gate-force');
+  if (!gate || !body) return;
+
+  _disciplinePendingTrade = trade;
+  const criticals = (previewResult.alerts || []).filter((a) => a.level === 'critical');
+  body.innerHTML = '<ul>' + criticals.map((a) =>
+    `<li class="discipline-alert-critical"><strong>${disciplineEscapeHtml(a.title)}</strong><div>${disciplineEscapeHtml(a.message)}</div></li>`
+  ).join('') + '</ul>';
+
+  const seconds = Math.max(0, Number(previewResult._confirmSeconds != null
+    ? previewResult._confirmSeconds
+    : 15));
+  let left = seconds;
+  ack.checked = false;
+  ack.disabled = left > 0;
+  forceBtn.disabled = true;
+  timerEl.textContent = String(left);
+  gate.hidden = false;
+
+  if (_disciplineGateTimer) clearInterval(_disciplineGateTimer);
+  if (left <= 0) {
+    ack.disabled = false;
+  } else {
+    _disciplineGateTimer = setInterval(() => {
+      left -= 1;
+      timerEl.textContent = String(Math.max(0, left));
+      if (left <= 0) {
+        clearInterval(_disciplineGateTimer);
+        _disciplineGateTimer = null;
+        ack.disabled = false;
+      }
+    }, 1000);
+  }
+
+  ack.onchange = () => {
+    forceBtn.disabled = !(ack.checked && !ack.disabled);
+  };
+}
+
+async function refreshDisciplineUI() {
+  const state = await loadDisciplineState();
+  renderDisciplineHealth(state.trades, state.alerts);
+  renderDisciplinePositions(state.positions, state.userSectorMap, state.builtinSectorMap);
+  renderDisciplineTrades(state.trades);
+  renderDisciplineAlerts(state.alerts);
+  renderDisciplinePlans(state.plans);
+  renderDisciplineReview(state.trades, state.alerts, state.plans);
+  fillDisciplineRulesForm(state.rules);
+  refreshDisciplinePlanHint();
+}
+
+function autoFillMarketSession() {
+  const select = document.getElementById('discipline-market-session');
+  if (!select || !window.DisciplineTime) return;
+  select.value = window.DisciplineTime.detectMarketSession(Date.now());
+}
+
+async function updateDisciplineSectorUI() {
+  const symbolInput = document.getElementById('discipline-symbol');
+  const sectorRow = document.getElementById('discipline-sector-row');
+  const sectorSelect = document.getElementById('discipline-sector-manual');
+  const knownEl = document.getElementById('discipline-sector-known');
+  if (!symbolInput || !sectorRow) return;
+
+  const symbol = String(symbolInput.value || '').trim().toUpperCase();
+  if (!symbol) {
+    sectorRow.hidden = true;
+    if (knownEl) knownEl.textContent = '';
+    return;
+  }
+
+  const state = await loadDisciplineState();
+  const resolved = window.DisciplineEngine.resolveSector(
+    symbol,
+    state.userSectorMap,
+    state.builtinSectorMap
+  );
+
+  if (resolved.source === 'fallback') {
+    sectorRow.hidden = false;
+    if (knownEl) knownEl.textContent = '';
+  } else {
+    sectorRow.hidden = true;
+    if (sectorSelect) sectorSelect.value = '';
+    const src = resolved.source === 'user' ? '自定义' : '内置';
+    if (knownEl) knownEl.textContent = `行业：${resolved.sector}（${src}）`;
+  }
+  refreshDisciplinePlanHint();
+}
+
+function bindDisciplineEvents() {
+  document.querySelectorAll('.discipline-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.getAttribute('data-tab');
+      switchDisciplineTab(tab);
+      if (tab === 'alerts') {
+        refreshDisciplineUI();
+      }
+    });
+  });
+
+  const form = document.getElementById('discipline-trade-form');
+  const hint = document.getElementById('discipline-form-hint');
+  const symbolInput = document.getElementById('discipline-symbol');
+
+  symbolInput.addEventListener('blur', () => {
+    updateDisciplineSectorUI();
+  });
+  symbolInput.addEventListener('change', () => {
+    updateDisciplineSectorUI();
+  });
+
+  document.getElementById('discipline-direction').addEventListener('change', async (e) => {
+    if (e.target.value !== 'sell') {
+      hint.textContent = '';
+      return;
+    }
+    const state = await loadDisciplineState();
+    const symbol = String(document.getElementById('discipline-symbol').value || '').trim().toUpperCase();
+    if (symbol && !state.positions[symbol]) {
+      hint.textContent = '当前未支持空头仓位记录，V1 版本仅支持多头交易记录。请先有该标的多头持仓再卖出。';
+    } else {
+      hint.textContent = '';
+    }
+  });
+
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    hideDisciplineGate();
+    const symbol = String(document.getElementById('discipline-symbol').value || '').trim().toUpperCase();
+    const direction = document.getElementById('discipline-direction').value;
+    const priceRaw = document.getElementById('discipline-price').value;
+    const positionPct = Number(document.getElementById('discipline-position-pct').value);
+    const motive = document.getElementById('discipline-motive').value;
+    const emotion = Number(document.getElementById('discipline-emotion').value);
+    const marketSession = document.getElementById('discipline-market-session').value;
+    const sectorRow = document.getElementById('discipline-sector-row');
+    const sectorManual = document.getElementById('discipline-sector-manual').value;
+
+    if (!symbol || !positionPct || positionPct <= 0) {
+      hint.textContent = '请填写有效的股票代码和仓位占比';
+      return;
+    }
+
+    await updateDisciplineSectorUI();
+    if (!sectorRow.hidden && !sectorManual) {
+      hint.textContent = '该股票代码不在内置行业表中，请先选择行业分类';
+      return;
+    }
+
+    const trade = {
+      symbol,
+      direction,
+      price: priceRaw === '' ? null : Number(priceRaw),
+      positionPct,
+      motive,
+      emotion,
+      marketSession,
+      timestamp: Date.now(),
+      sectorManual: (!sectorRow.hidden && sectorManual) ? sectorManual : null
+    };
+
+    const submitBtn = document.getElementById('discipline-submit');
+    submitBtn.disabled = true;
+    try {
+      const preview = await previewDisciplineTrade(trade);
+      const engineResult = preview.result;
+      const state = preview.state;
+
+      if (engineResult.positionError) {
+        hint.textContent = engineResult.positionError;
+        showDisciplineSubmitResult(
+          window.DisciplineEngine.buildAlertRecords(engineResult.alerts, preview.trade)
+        );
+        return;
+      }
+
+      if (engineResult.hardBlocked) {
+        hint.textContent = '预检未通过：存在 critical，已拦截落账';
+        showDisciplineSubmitResult(
+          window.DisciplineEngine.buildAlertRecords(engineResult.alerts, preview.trade)
+        );
+        engineResult._confirmSeconds = state.rules.confirmCooldownSeconds;
+        showDisciplineGate(trade, engineResult);
+        return;
+      }
+
+      const result = await commitDisciplineTrade(trade, {
+        forceOverride: false,
+        closePlanAfterFill: true
+      });
+      if (!result.ok) {
+        hint.textContent = result.error;
+        showDisciplineSubmitResult(result.alerts);
+      } else {
+        hint.textContent = result.sector
+          ? `已落账（行业：${result.sector}）`
+          : '已落账';
+        showDisciplineSubmitResult(result.alerts);
+        form.reset();
+        document.getElementById('discipline-emotion').value = '2';
+        document.getElementById('discipline-sector-row').hidden = true;
+        document.getElementById('discipline-sector-known').textContent = '';
+        autoFillMarketSession();
+      }
+      await refreshDisciplineUI();
+    } catch (err) {
+      console.error('discipline submit failed', err);
+      hint.textContent = '提交失败，请重试';
+    } finally {
+      submitBtn.disabled = false;
+    }
+  });
+
+  document.getElementById('discipline-gate-cancel').addEventListener('click', () => {
+    hideDisciplineGate();
+    hint.textContent = '已取消强制提交';
+  });
+
+  document.getElementById('discipline-gate-force').addEventListener('click', async () => {
+    if (!_disciplinePendingTrade) return;
+    const forceBtn = document.getElementById('discipline-gate-force');
+    forceBtn.disabled = true;
+    try {
+      const result = await commitDisciplineTrade(_disciplinePendingTrade, {
+        forceOverride: true,
+        closePlanAfterFill: false,
+        overrideNote: '冷静期后强制突破 critical 门禁'
+      });
+      hideDisciplineGate();
+      if (result.ok) {
+        hint.textContent = '已强制落账（计入违规）';
+        showDisciplineSubmitResult(result.alerts);
+        form.reset();
+        document.getElementById('discipline-emotion').value = '2';
+        autoFillMarketSession();
+      } else {
+        hint.textContent = result.error || '强制提交失败';
+      }
+      await refreshDisciplineUI();
+    } catch (err) {
+      console.error(err);
+      hint.textContent = '强制提交失败';
+    }
+  });
+
+  const planForm = document.getElementById('discipline-plan-form');
+  if (planForm) {
+    planForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const symbol = String(document.getElementById('plan-symbol').value || '').trim().toUpperCase();
+      const maxPositionPct = Number(document.getElementById('plan-max-pct').value);
+      if (!symbol || !maxPositionPct) return;
+      await saveDisciplinePlan({
+        symbol,
+        direction: document.getElementById('plan-direction').value,
+        maxPositionPct,
+        maxEmotion: Number(document.getElementById('plan-max-emotion').value) || 3,
+        note: document.getElementById('plan-note').value.trim()
+      });
+      planForm.reset();
+      document.getElementById('plan-max-pct').value = '10';
+      document.getElementById('plan-max-emotion').value = '3';
+      await refreshDisciplineUI();
+      switchDisciplineTab('record');
+      document.getElementById('discipline-symbol').value = symbol;
+      refreshDisciplinePlanHint();
+    });
+  }
+
+  document.getElementById('discipline-plans-list').addEventListener('click', async (e) => {
+    const btn = e.target.closest('.discipline-plan-close');
+    if (!btn) return;
+    await closeDisciplinePlan(btn.getAttribute('data-plan-id'));
+    await refreshDisciplineUI();
+  });
+
+  document.getElementById('discipline-rules-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const partial = {
+      singlePositionCapPct: Number(document.getElementById('rule-singlePositionCapPct').value),
+      sectorCapPct: Number(document.getElementById('rule-sectorCapPct').value),
+      stopLossPct: Number(document.getElementById('rule-stopLossPct').value),
+      takeProfitPct: Number(document.getElementById('rule-takeProfitPct').value),
+      emotionAlertThreshold: Number(document.getElementById('rule-emotionAlertThreshold').value),
+      cooldownHours: Number(document.getElementById('rule-cooldownHours').value),
+      afterHoursSizeWarningPct: Number(document.getElementById('rule-afterHoursSizeWarningPct').value),
+      averagingDownDropPct: Number(document.getElementById('rule-averagingDownDropPct').value),
+      revengeTradeCooldownMinutes: Number(document.getElementById('rule-revengeTradeCooldownMinutes').value),
+      maxDailyTrades: Number(document.getElementById('rule-maxDailyTrades').value),
+      pdtAccountEquity: Number(document.getElementById('rule-pdtAccountEquity').value),
+      pdtLookbackTradingDays: Number(document.getElementById('rule-pdtLookbackTradingDays').value),
+      confirmCooldownSeconds: Number(document.getElementById('rule-confirmCooldownSeconds').value),
+      isMarginAccount: document.getElementById('rule-isMarginAccount').checked,
+      pdtEnabled: document.getElementById('rule-pdtEnabled').checked,
+      hardBlockOnCritical: document.getElementById('rule-hardBlockOnCritical').checked,
+      requireTradePlan: document.getElementById('rule-requireTradePlan').checked
+    };
+    await saveDisciplineRules(partial);
+    const saved = document.getElementById('discipline-rules-saved');
+    saved.hidden = false;
+    setTimeout(() => { saved.hidden = true; }, 2000);
+  });
+
+  document.getElementById('discipline-mark-read').addEventListener('click', async () => {
+    await markDisciplineAlertsRead();
+    await refreshDisciplineUI();
+  });
+}
+
+async function initDisciplineModule() {
+  const container = document.getElementById('discipline-container');
+  if (!container) return;
+  if (!window.DisciplineEngine || !window.DisciplineTime) {
+    console.error('Discipline modules not loaded');
+    container.innerHTML = '<h2>纪律执行器</h2><p>模块加载失败</p>';
+    return;
+  }
+  await loadDisciplineBuiltinSectorMap();
+  container.innerHTML = buildDisciplineShellHtml();
+  autoFillMarketSession();
+  bindDisciplineEvents();
+  refreshDisciplineUI();
+}
+
+document.addEventListener('DOMContentLoaded', initDisciplineModule);

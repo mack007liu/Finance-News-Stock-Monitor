@@ -933,6 +933,54 @@ button:hover {
   margin-left: 8px;
   font-size: 0.75em;
   text-transform: uppercase;
+  opacity: 0.85;
+}
+
+.discipline-alert-review-hint {
+  margin: 8px 0 6px;
+  font-size: 0.88em;
+  color: #9a3412;
+  background: #fff7ed;
+  border-left: 3px solid #f59e0b;
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+
+.discipline-alert-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 4px;
+}
+
+.discipline-alert-cta {
+  border: 1px solid #cbd5e1;
+  background: #fff;
+  color: #334155;
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 0.82em;
+  cursor: pointer;
+}
+
+.discipline-alert-cta:hover {
+  border-color: #94a3b8;
+  background: #f8fafc;
+}
+
+.discipline-alert-cta.primary {
+  background: #2563eb;
+  border-color: #2563eb;
+  color: #fff;
+}
+
+.discipline-alert-cta.primary:hover {
+  background: #1d4ed8;
+}
+  display: inline-block;
+  margin-left: 8px;
+  font-size: 0.75em;
+  text-transform: uppercase;
   opacity: 0.8;
 }
 
@@ -1615,36 +1663,89 @@ button:hover {
   line-height: 1.55;
 }
 
-.license-pay-grid {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-
-.license-pay-grid figure {
-  margin: 0;
-  text-align: center;
+.license-contact-box {
   background: #f8fafc;
-  border: 1px solid #e8eef3;
-  border-radius: 8px;
-  padding: 10px;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin: 0 0 16px;
 }
 
-.license-pay-qr {
+.license-contact-title {
+  margin: 0 0 8px;
+  font-size: 1rem;
+  color: #0f172a;
+}
+
+.license-contact-lead {
+  margin: 0 0 12px;
+  font-size: 0.9em;
+  color: #475569;
+  line-height: 1.5;
+}
+
+.license-contact-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.license-contact-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+  font-size: 0.95em;
+}
+
+.license-contact-label {
+  min-width: 40px;
+  color: #64748b;
+  font-weight: 600;
+  font-size: 0.85em;
+}
+
+.license-contact-list a {
+  color: #2563eb;
+  word-break: break-all;
+}
+
+.license-contact-wechat {
+  font-family: ui-monospace, Consolas, monospace;
+  background: #fff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 2px 8px;
+  color: #0f172a;
+  font-size: 0.95em;
+}
+
+.license-wechat-qr-wrap {
+  margin-top: 12px;
+  text-align: center;
+}
+
+.license-wechat-qr-wrap .license-contact-label {
+  display: block;
+  margin-bottom: 8px;
+  text-align: left;
+}
+
+.license-wechat-qr {
   width: 100%;
-  max-width: 200px;
+  max-width: 240px;
   height: auto;
   display: block;
   margin: 0 auto;
-  border-radius: 4px;
+  border-radius: 8px;
+  border: 1px solid #e2e8f0;
+  background: #fff;
 }
 
-.license-pay-grid figcaption {
-  margin-top: 8px;
-  font-size: 13px;
-  color: #566573;
-  font-weight: 600;
+.license-contact-hint {
+  margin: 10px 0 0;
+  font-size: 0.82em;
+  color: #64748b;
 }
 
 .license-redeem label {

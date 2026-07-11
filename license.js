@@ -398,6 +398,9 @@ async function redeemLicenseCode(rawCode) {
   });
 }
 
+const LICENSE_CONTACT_EMAIL = 'mackliu007@gmail.com';
+const LICENSE_CONTACT_WECHAT_NAME = '阿星Mack';
+
 function formatLicenseDate(ms) {
   if (!ms) return '';
   const d = new Date(ms);
@@ -405,8 +408,7 @@ function formatLicenseDate(ms) {
 }
 
 function buildLicenseUpgradeModalHtml() {
-  const wechat = chrome.runtime.getURL('assets/pay-wechat.png');
-  const alipay = chrome.runtime.getURL('assets/pay-alipay.png');
+  const wechatQr = chrome.runtime.getURL('assets/wechat-contact.png');
   return `
     <div id="license-modal" class="license-modal" role="dialog" aria-modal="true" aria-labelledby="license-modal-title">
       <div class="license-modal-backdrop" data-license-close="1"></div>
@@ -420,21 +422,26 @@ function buildLicenseUpgradeModalHtml() {
           <li><strong>复盘助手</strong>：不限次 + 多模型对比（Free 每月 ${LICENSE_FREE_AI_MONTHLY_LIMIT} 次、仅 1 模型）</li>
           <li><strong>价格监控不限</strong>（次要）</li>
         </ul>
-        <ol class="license-steps">
-          <li>用微信或支付宝扫码支付 <strong>${LICENSE_PRICE_LABEL}</strong>（约合人民币按当日汇率）</li>
-          <li>支付备注填写你的昵称或邮箱，并保留截图</li>
-          <li>联系作者获取激活码，在下方粘贴激活</li>
-        </ol>
-        <div class="license-pay-grid">
-          <figure>
-            <img src="${wechat}" alt="微信支付收款码" class="license-pay-qr">
-            <figcaption>微信支付</figcaption>
-          </figure>
-          <figure>
-            <img src="${alipay}" alt="支付宝收款码" class="license-pay-qr">
-            <figcaption>支付宝</figcaption>
-          </figure>
+        <div class="license-contact-box">
+          <h3 class="license-contact-title">联系作者开通</h3>
+          <p class="license-contact-lead">请通过以下方式联系作者开通 Pro（${LICENSE_PRICE_LABEL}）。开通后你会收到激活码，在下方粘贴即可。</p>
+          <ul class="license-contact-list">
+            <li>
+              <span class="license-contact-label">邮箱</span>
+              <a href="mailto:${LICENSE_CONTACT_EMAIL}">${LICENSE_CONTACT_EMAIL}</a>
+            </li>
+          </ul>
+          <div class="license-wechat-qr-wrap">
+            <p class="license-contact-label">微信（扫码添加 · ${LICENSE_CONTACT_WECHAT_NAME}）</p>
+            <img src="${wechatQr}" alt="微信联系二维码 ${LICENSE_CONTACT_WECHAT_NAME}" class="license-wechat-qr">
+            <p class="license-contact-hint">用微信扫一扫添加好友，备注「美股纪律执行器 Pro」。</p>
+          </div>
         </div>
+        <ol class="license-steps">
+          <li>邮件或扫码添加微信，联系作者开通 Pro</li>
+          <li>收到激活码后，在下方粘贴并激活</li>
+          <li>续费同样联系作者；新码按剩余天数叠加</li>
+        </ol>
         <div class="license-redeem">
           <label for="license-code-input">激活码</label>
           <div class="license-redeem-row">
@@ -443,7 +450,7 @@ function buildLicenseUpgradeModalHtml() {
           </div>
           <p id="license-redeem-hint" class="license-redeem-hint"></p>
         </div>
-        <p class="license-modal-note">手动发码：续费按码内剩余天数叠加。本地 entitlement 带签名，防止直接改存储解锁。若曾用旧版无签名 Pro，请重新激活一次。</p>
+        <p class="license-modal-note">本机激活：续费按码内剩余天数叠加。本地 entitlement 带签名，防止直接改存储解锁。若曾用旧版无签名 Pro，请重新激活一次。</p>
       </div>
     </div>
   `;

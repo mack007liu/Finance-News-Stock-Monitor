@@ -757,12 +757,77 @@ function alertLevelClass(level) {
 
 function renderAlertItemHtml(a) {
   const unread = a.read === false ? ' discipline-alert-unread' : '';
-  return `<li class="${alertLevelClass(a.level)}${unread}">
+  const isPrice = a.source === 'priceMonitor' || String(a.ruleId || '').startsWith('price') || String(a.ruleId || '').startsWith('dailyMove');
+  const sym = disciplineEscapeHtml(a.symbol || '');
+  const actions = isPrice
+    ? `<div class="discipline-alert-actions">
+        <button type="button" class="discipline-alert-cta" data-alert-action="review" data-symbol="${sym}">去复盘</button>
+        <button type="button" class="discipline-alert-cta" data-alert-action="trade" data-symbol="${sym}">考虑调仓落账</button>
+        <button type="button" class="discipline-alert-cta primary" data-alert-action="ai" data-symbol="${sym}" data-alert-id="${disciplineEscapeHtml(a.id || '')}">AI 建议</button>
+      </div>`
+    : '';
+  return `<li class="${alertLevelClass(a.level)}${unread}" data-alert-id="${disciplineEscapeHtml(a.id || '')}">
     <strong>${disciplineEscapeHtml(a.title)}</strong>
     <span class="discipline-alert-level">${disciplineEscapeHtml(a.level)}</span>
     <div>${disciplineEscapeHtml(a.message)}</div>
+    ${isPrice ? '<div class="discipline-alert-review-hint">提醒：先复盘纪律与计划，再决定是否调整持仓；不要因瞬时波动冲动下单。</div>' : ''}
+    ${actions}
     <span class="discipline-meta">${disciplineFormatTime(a.timestamp)}${a.read === false ? ' · 未读' : ''}</span>
   </li>`;
+}
+
+function buildPriceMonitorAiPrompt(symbol, alert) {
+  const sym = String(symbol || alert && alert.symbol || '').trim().toUpperCase() || '该标的';
+  const extra = alert && alert.message ? `告警内容：${alert.message}` : '';
+  return [
+    `我刚收到价格监控阈值告警，标的 ${sym}。`,
+    extra,
+    '请基于我的纪律复盘与持仓数据，帮我做行为建议：',
+    '1) 是否值得打开复盘、核对计划与情绪；',
+    '2) 在「继续持有 / 减仓落账 / 止盈止损落账」里更符合纪律的方向（只谈纪律，不荐股、不给具体买卖点）；',
+    '3) 给出 1 条今日可检查的行动。',
+    '语气简洁，用条目回答。'
+  ].filter(Boolean).join('\n');
+}
+
+async function handlePriceMonitorAlertAction(action, symbol, alertId) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (action === 'review') {
+    switchDisciplineTab('review');
+    return;
+  }
+  if (action === 'trade') {
+    switchDisciplineTab('record');
+    const input = document.getElementById('discipline-symbol');
+    if (input && sym) {
+      input.value = sym;
+      input.dispatchEvent(new Event('change'));
+    }
+    const fold = document.getElementById('stock-monitor');
+    if (fold) fold.open = true;
+    return;
+  }
+  if (action === 'ai') {
+    switchDisciplineTab('review');
+    let alert = null;
+    try {
+      const state = await loadDisciplineState();
+      alert = (state.alerts || []).find((a) => a && a.id === alertId) || null;
+    } catch (e) { /* ignore */ }
+    const prompt = buildPriceMonitorAiPrompt(sym, alert);
+    setTimeout(() => {
+      if (typeof window.sendAiAssistantMessage === 'function') {
+        window.sendAiAssistantMessage(prompt);
+      } else {
+        const input = document.getElementById('chat-input');
+        if (input) {
+          input.value = prompt;
+          input.focus();
+        }
+        window.alert('请先在复盘助手配置 API Key，然后发送问题。');
+      }
+    }, 80);
+  }
 }
 
 function showDisciplineSubmitResult(alertRecords) {
@@ -1595,6 +1660,20 @@ function bindDisciplineEvents() {
     await markDisciplineAlertsRead();
     await refreshDisciplineUI();
   });
+
+  const alertsList = document.getElementById('discipline-alerts-list');
+  if (alertsList) {
+    alertsList.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-alert-action]');
+      if (!btn) return;
+      e.preventDefault();
+      await handlePriceMonitorAlertAction(
+        btn.getAttribute('data-alert-action'),
+        btn.getAttribute('data-symbol'),
+        btn.getAttribute('data-alert-id')
+      );
+    });
+  }
 }
 
 async function initDisciplineModule() {
@@ -1620,6 +1699,9 @@ if (typeof window !== 'undefined') {
   window.isDisciplinePlanOpen = isDisciplinePlanOpen;
   window.applyDisciplineLicenseGates = applyDisciplineLicenseGates;
   window.refreshDisciplineUI = refreshDisciplineUI;
+  window.switchDisciplineTab = switchDisciplineTab;
+  window.handlePriceMonitorAlertAction = handlePriceMonitorAlertAction;
+  window.buildPriceMonitorAiPrompt = buildPriceMonitorAiPrompt;
 }
 
 document.addEventListener('DOMContentLoaded', initDisciplineModule);

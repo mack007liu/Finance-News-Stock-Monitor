@@ -204,7 +204,12 @@ async function buildAiUserPrompt(userQuestion) {
 const AI_QUICK_PROMPTS = [
   { id: 'week', label: '本周纪律如何？', text: '根据近 7 日复盘摘要，点评我的纪律表现，并给出一句总评。' },
   { id: 'risk', label: '哪里最容易违规？', text: '指出我最容易违规的 1–2 个点（规则/情绪/动机/时段），各举数据证据。' },
-  { id: 'habit', label: '下周只改一条习惯', text: '只给我 1 条下周最该改的纪律习惯，要可检查、可执行，不要荐股。' }
+  { id: 'habit', label: '下周只改一条习惯', text: '只给我 1 条下周最该改的纪律习惯，要可检查、可执行，不要荐股。' },
+  {
+    id: 'threshold',
+    label: '阈值触及怎么处理？',
+    text: '我刚收到价格阈值提醒（见近期告警）。请基于纪律数据帮我复盘：是否该考虑减仓/止盈止损/继续持有？只谈行为与仓位纪律，不要荐股或具体买卖点。'
+  }
 ];
 
 async function callOpenAiCompatible(apiUrl, apiKey, model, systemPrompt, userPrompt) {
@@ -775,6 +780,16 @@ function initAiAssistant() {
       sendMessage();
     }
   });
+
+  window.sendAiAssistantMessage = sendMessage;
+  window.buildPriceThresholdAiPrompt = function buildPriceThresholdAiPrompt(symbol, detail) {
+    const sym = String(symbol || '').trim().toUpperCase() || '该标的';
+    return [
+      `我刚收到价格监控阈值告警，标的 ${sym}。`,
+      detail ? `详情：${detail}` : '',
+      '请基于我的纪律复盘与持仓数据，帮我做行为建议：是否复盘后考虑调整持仓；只谈纪律，不要荐股或具体买卖点。'
+    ].filter(Boolean).join('\n');
+  };
 
   loadSelectedKey();
   refreshAllAiStatus();

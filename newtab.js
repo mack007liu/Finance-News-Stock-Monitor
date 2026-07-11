@@ -85,9 +85,53 @@ function updateMarketStatus() {
 function parseYahooPrice(data) {
   try {
     const meta = data && data.chart && data.chart.result && data.chart.result[0] && data.chart.result[0].meta;
-    const price = meta && meta.regularMarketPrice;
-    if (price && !isNaN(price) && price > 0) return Number(price);
+    if (!meta) return null;
+    const candidates = [
+      meta.regularMarketPrice,
+      meta.postMarketPrice,
+      meta.preMarketPrice,
+      meta.previousClose,
+      meta.chartPreviousClose
+    ];
+    for (const p of candidates) {
+      if (p && !isNaN(p) && Number(p) > 0) return Number(p);
+    }
   } catch (e) { /* ignore */ }
+  return null;
+}
+
+/** Yahoo 用 BRK-B，用户常写 BRK.B */
+function toYahooSymbol(symbol) {
+  return String(symbol || '').trim().toUpperCase().replace(/\./g, '-');
+}
+
+function toStooqSymbol(symbol) {
+  const yahoo = toYahooSymbol(symbol).toLowerCase();
+  return `${yahoo}.us`;
+}
+
+async function fetchJsonQuiet(url) {
+  const response = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+  if (!response.ok) {
+    const err = new Error(`HTTP ${response.status}`);
+    err.status = response.status;
+    throw err;
+  }
+  return response.json();
+}
+
+async function fetchStooqPrice(symbol) {
+  const s = toStooqSymbol(symbol);
+  const url = `https://stooq.com/q/l/?s=${encodeURIComponent(s)}&f=sd2t2ohlcv&h&e=csv`;
+  const response = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+  if (!response.ok) return null;
+  const text = await response.text();
+  const lines = text.trim().split(/\r?\n/);
+  if (lines.length < 2) return null;
+  const cols = lines[1].split(',');
+  // Symbol,Date,Time,Open,High,Low,Close,Volume
+  const close = Number(cols[6]);
+  if (close > 0 && !isNaN(close)) return close;
   return null;
 }
 
@@ -133,91 +177,261 @@ async function getEffectiveMonitoredStocks(options) {
 async function fetchStockPrice(symbol) {
   const sym = normalizeStockSymbol(symbol);
   if (!isValidStockSymbol(sym)) return null;
+  const yahooSym = toYahooSymbol(sym);
+  const chartPath = `/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1d&range=5d`;
 
   const urls = [
-    `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}`,
-    `https://query2.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(sym)}`
+    `https://query1.finance.yahoo.com${chartPath}`,
+    `https://query2.finance.yahoo.com${chartPath}`,
+    // Yahoo 常对扩展直连返回 403；经公开代理回退（仅行情 JSON）
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com${chartPath}`)}`
   ];
 
   for (const url of urls) {
     try {
-      const response = await fetch(url, { credentials: 'omit' });
-      if (!response.ok) continue;
-      const data = await response.json();
+      const data = await fetchJsonQuiet(url);
       const price = parseYahooPrice(data);
       if (price) return price;
     } catch (e) {
       // try next
     }
   }
+
+  try {
+    const stooq = await fetchStooqPrice(sym);
+    if (stooq) return stooq;
+  } catch (e) { /* ignore */ }
+
   return null;
 }
 
-async function updateRealTimeStockPrices() {
-  const { list: monitoredStocks } = await getEffectiveMonitoredStocks({ prune: true });
-  if (!monitoredStocks.length) return;
+const LAST_GOOD_PRICE_KEY = 'monitoredLastGoodPrices';
+let _priceUpdateRunning = false;
+let _priceUpdateGen = 0;
+/** @type {Record<string, { price: number, at: number }>} */
+let _lastGoodPrices = {};
 
-  for (const stock of monitoredStocks) {
+async function loadLastGoodPrices() {
+  try {
+    const data = await new Promise((resolve) => {
+      chrome.storage.local.get([LAST_GOOD_PRICE_KEY], resolve);
+    });
+    _lastGoodPrices = data[LAST_GOOD_PRICE_KEY] || {};
+  } catch (e) {
+    _lastGoodPrices = {};
+  }
+}
+
+async function rememberGoodPrice(symbol, price) {
+  if (!(price > 0)) return;
+  const sym = normalizeStockSymbol(symbol);
+  _lastGoodPrices[sym] = { price: Number(price), at: Date.now() };
+  try {
+    await new Promise((resolve) => {
+      chrome.storage.local.set({ [LAST_GOOD_PRICE_KEY]: _lastGoodPrices }, resolve);
+    });
+  } catch (e) { /* ignore */ }
+}
+
+function getCachedPrice(stock) {
+  const sym = normalizeStockSymbol(stock.symbol);
+  const fromRow = Number(stock.currentPrice);
+  if (fromRow > 0) {
+    return {
+      price: fromRow,
+      at: Number(stock.lastPriceUpdate) || 0,
+      source: 'storage'
+    };
+  }
+  const mem = _lastGoodPrices[sym];
+  if (mem && mem.price > 0) {
+    return { price: Number(mem.price), at: Number(mem.at) || 0, source: 'cache' };
+  }
+  return null;
+}
+
+function formatPriceUpdatedAt(ts) {
+  if (!ts) return '';
+  try {
+    return new Date(ts).toLocaleTimeString();
+  } catch (e) {
+    return '';
+  }
+}
+
+function paintStockPriceRow(sym, stock, currentPrice, meta) {
+  const priceElement = document.getElementById(`current-price-${sym}`);
+  const profitLossElement = document.getElementById(`profit-loss-${sym}`);
+  const stockItem = document.getElementById(`stock-${sym}`);
+  if (!(currentPrice > 0)) {
+    if (priceElement) {
+      priceElement.innerHTML =
+        '<span style="color: #e74c3c;">行情暂不可用</span>' +
+        '<small style="display:block;color:#7f8c8d;font-size:0.8em;">暂无可用缓存，稍后点「刷新价格」</small>';
+    }
+    if (profitLossElement) {
+      profitLossElement.textContent = 'P&L: —';
+      profitLossElement.style.color = '#7f8c8d';
+    }
+    return;
+  }
+
+  const stale = !!(meta && meta.stale);
+  const pnl = calcPnlPct(currentPrice, stock.costPrice);
+  const profitLossColor = pnl == null ? '#7f8c8d' : pnl >= 0 ? '#27ae60' : '#e74c3c';
+  const profitLossSymbol = pnl == null ? '' : pnl >= 0 ? '↗' : '↘';
+  const profitLossText =
+    pnl == null ? 'N/A' : pnl >= 0 ? `+${pnl.toFixed(2)}%` : `${pnl.toFixed(2)}%`;
+  const when = formatPriceUpdatedAt(meta && meta.at) || new Date().toLocaleTimeString();
+  const note = stale
+    ? `缓存价 · ${when}（实时源波动，保留上次有效价）`
+    : `Last updated: ${when}`;
+
+  if (priceElement) {
+    priceElement.innerHTML = `
+      Current: $${currentPrice.toFixed(2)}
+      <span style="color: ${profitLossColor}; font-size: 0.9em;">
+        ${profitLossSymbol} ${profitLossText}
+      </span>
+      <small style="display: block; color: ${stale ? '#b45309' : '#7f8c8d'}; font-size: 0.8em;">
+        ${note}
+      </small>
+    `;
+  }
+
+  if (profitLossElement) {
+    if (pnl == null) {
+      profitLossElement.textContent = 'P&L: 成本价无效';
+      profitLossElement.style.color = '#7f8c8d';
+    } else {
+      const cost = safeCostPrice(stock.costPrice);
+      const amount = currentPrice - cost;
+      const amountText = amount >= 0 ? `+$${amount.toFixed(2)}` : `-$${Math.abs(amount).toFixed(2)}`;
+      profitLossElement.textContent = `P&L: ${amountText} (${profitLossText})`;
+      profitLossElement.style.color = profitLossColor;
+    }
+  }
+
+  if (stockItem) {
+    stockItem.classList.remove('profit-positive', 'profit-negative', 'profit-neutral');
+    if (pnl == null) stockItem.classList.add('profit-neutral');
+    else if (pnl > 0) stockItem.classList.add('profit-positive');
+    else if (pnl < 0) stockItem.classList.add('profit-negative');
+    else stockItem.classList.add('profit-neutral');
+  }
+}
+
+/** 仅用 storage/缓存画 UI，不打网络（避免 SW 回调与页面轮询打架） */
+async function paintMonitoredPricesFromStorage() {
+  await loadLastGoodPrices();
+  const { list } = await getEffectiveMonitoredStocks({ prune: false });
+  for (const stock of list) {
     const sym = normalizeStockSymbol(stock.symbol);
     if (!isValidStockSymbol(sym)) continue;
-    try {
-      const currentPrice = await fetchStockPrice(sym);
-      const priceElement = document.getElementById(`current-price-${sym}`);
-      const profitLossElement = document.getElementById(`profit-loss-${sym}`);
-      const stockItem = document.getElementById(`stock-${sym}`);
+    const cached = getCachedPrice(stock);
+    if (cached) {
+      paintStockPriceRow(sym, stock, cached.price, {
+        stale: true,
+        at: cached.at || Date.now()
+      });
+    }
+  }
+}
 
-      if (!(currentPrice > 0)) {
-        if (priceElement) {
-          priceElement.innerHTML = '<span style="color: #e74c3c;">行情暂不可用</span>';
-        }
-        continue;
-      }
+async function persistLivePrices(updates) {
+  if (!updates || !updates.length) return;
+  const data = await new Promise((resolve) => {
+    chrome.storage.sync.get('monitoredStocks', resolve);
+  });
+  const list = Array.isArray(data.monitoredStocks) ? data.monitoredStocks : [];
+  let changed = false;
+  for (const u of updates) {
+    const row = list.find((s) => normalizeStockSymbol(s.symbol) === u.symbol);
+    if (!row) continue;
+    if (row.currentPrice !== u.price) {
+      row.currentPrice = u.price;
+      row.lastPriceUpdate = u.at;
+      changed = true;
+    }
+  }
+  if (changed) {
+    await new Promise((resolve) => {
+      chrome.storage.sync.set({ monitoredStocks: list }, resolve);
+    });
+  }
+}
 
-      const pnl = calcPnlPct(currentPrice, stock.costPrice);
-      const profitLossColor = pnl == null ? '#7f8c8d' : pnl >= 0 ? '#27ae60' : '#e74c3c';
-      const profitLossSymbol = pnl == null ? '' : pnl >= 0 ? '↗' : '↘';
-      const profitLossText =
-        pnl == null ? 'N/A' : pnl >= 0 ? `+${pnl.toFixed(2)}%` : `${pnl.toFixed(2)}%`;
+async function updateRealTimeStockPrices(options) {
+  const force = !!(options && options.force);
+  if (_priceUpdateRunning && !force) return;
+  const gen = ++_priceUpdateGen;
+  _priceUpdateRunning = true;
 
-      if (priceElement) {
-        priceElement.innerHTML = `
-            Current: $${currentPrice.toFixed(2)}
-            <span style="color: ${profitLossColor}; font-size: 0.9em;">
-              ${profitLossSymbol} ${profitLossText}
-            </span>
-            <small style="display: block; color: #7f8c8d; font-size: 0.8em;">
-              Last updated: ${new Date().toLocaleTimeString()}
-            </small>
-          `;
-      }
+  try {
+    await loadLastGoodPrices();
+    const { list: monitoredStocks } = await getEffectiveMonitoredStocks({ prune: true });
+    if (!monitoredStocks.length) return;
 
-      if (profitLossElement) {
-        if (pnl == null) {
-          profitLossElement.textContent = 'P&L: 成本价无效';
-          profitLossElement.style.color = '#7f8c8d';
-        } else {
-          const cost = safeCostPrice(stock.costPrice);
-          const amount = currentPrice - cost;
-          const amountText = amount >= 0 ? `+$${amount.toFixed(2)}` : `-$${Math.abs(amount).toFixed(2)}`;
-          profitLossElement.textContent = `P&L: ${amountText} (${profitLossText})`;
-          profitLossElement.style.color = profitLossColor;
-        }
-      }
-
-      if (stockItem) {
-        stockItem.classList.remove('profit-positive', 'profit-negative', 'profit-neutral');
-        if (pnl == null) stockItem.classList.add('profit-neutral');
-        else if (pnl > 0) stockItem.classList.add('profit-positive');
-        else if (pnl < 0) stockItem.classList.add('profit-negative');
-        else stockItem.classList.add('profit-neutral');
-      }
-    } catch (error) {
-      console.error(`Failed to update price for ${sym}:`, error);
-      const priceElement = document.getElementById(`current-price-${sym}`);
-      if (priceElement) {
-        priceElement.innerHTML = '<span style="color: #e74c3c;">Error loading price</span>';
+    // 先立刻画出缓存，避免闪「暂不可用」
+    for (const stock of monitoredStocks) {
+      if (gen !== _priceUpdateGen) return;
+      const sym = normalizeStockSymbol(stock.symbol);
+      const cached = getCachedPrice(stock);
+      if (cached) {
+        paintStockPriceRow(sym, stock, cached.price, { stale: true, at: cached.at });
       }
     }
+
+    const liveUpdates = [];
+    for (let i = 0; i < monitoredStocks.length; i++) {
+      if (gen !== _priceUpdateGen) return;
+      const stock = monitoredStocks[i];
+      const sym = normalizeStockSymbol(stock.symbol);
+      if (!isValidStockSymbol(sym)) continue;
+
+      try {
+        let currentPrice = await fetchStockPrice(sym);
+        if (!(currentPrice > 0)) {
+          try {
+            const resp = await chrome.runtime.sendMessage({ type: 'fetchStockPrice', symbol: sym });
+            if (resp && resp.ok && resp.price > 0) currentPrice = resp.price;
+          } catch (e) { /* ignore */ }
+        }
+
+        if (currentPrice > 0) {
+          const at = Date.now();
+          await rememberGoodPrice(sym, currentPrice);
+          liveUpdates.push({ symbol: sym, price: currentPrice, at });
+          paintStockPriceRow(sym, stock, currentPrice, { stale: false, at });
+        } else {
+          // 失败：保留缓存价，绝不覆盖成空白错误（除非完全无缓存）
+          const cached = getCachedPrice(stock) || (_lastGoodPrices[sym]
+            ? { price: _lastGoodPrices[sym].price, at: _lastGoodPrices[sym].at }
+            : null);
+          if (cached && cached.price > 0) {
+            paintStockPriceRow(sym, stock, cached.price, { stale: true, at: cached.at || Date.now() });
+          } else {
+            paintStockPriceRow(sym, stock, null, { stale: true });
+          }
+        }
+      } catch (error) {
+        console.error(`Failed to update price for ${sym}:`, error);
+        const cached = getCachedPrice(stock);
+        if (cached && cached.price > 0) {
+          paintStockPriceRow(sym, stock, cached.price, { stale: true, at: cached.at });
+        }
+      }
+
+      if (i < monitoredStocks.length - 1) {
+        await new Promise((r) => setTimeout(r, 450));
+      }
+    }
+
+    if (gen === _priceUpdateGen && liveUpdates.length) {
+      await persistLivePrices(liveUpdates);
+    }
+  } finally {
+    if (gen === _priceUpdateGen) _priceUpdateRunning = false;
   }
 }
 
@@ -453,6 +667,7 @@ async function addStockMonitor() {
 
 function updateMonitoredStocksList() {
   (async () => {
+    await loadLastGoodPrices();
     const { list: monitoredStocks, truncated, limit } = await getEffectiveMonitoredStocks({ prune: true });
     const ul = document.getElementById('monitored-stocks');
     if (!ul) return;
@@ -499,12 +714,31 @@ function updateMonitoredStocksList() {
       const lower = Number(stock.lowerThreshold);
       const added = stock.addedDate ? new Date(stock.addedDate).toLocaleDateString() : 'Unknown';
 
+      const cached = getCachedPrice(stock);
+      const initialPriceHtml = cached
+        ? `Current: $${Number(cached.price).toFixed(2)}<small style="display:block;color:#b45309;font-size:0.8em;">缓存价，刷新中…</small>`
+        : 'Loading...';
+      const initialPnl = cached
+        ? (() => {
+          const pnl = calcPnlPct(cached.price, stock.costPrice);
+          if (pnl == null) return 'P&L: 成本价无效';
+          const amount = cached.price - safeCostPrice(stock.costPrice);
+          const amountText = amount >= 0 ? `+$${amount.toFixed(2)}` : `-$${Math.abs(amount).toFixed(2)}`;
+          const pct = pnl >= 0 ? `+${pnl.toFixed(2)}%` : `${pnl.toFixed(2)}%`;
+          return `P&L: ${amountText} (${pct})`;
+        })()
+        : 'P&L: Calculating...';
+
       const stockInfo = document.createElement('div');
       stockInfo.innerHTML = `
         <strong>${escapeHtml(sym)}</strong> - Cost Price: ${escapeHtml(costText)}<br>
-        <span id="current-price-${escapeHtml(sym)}" style="font-weight: bold; color: #2c3e50;">Loading...</span><br>
-        <span id="profit-loss-${escapeHtml(sym)}" style="font-weight: bold;">P&L: Calculating...</span><br>
-        Upper: ${escapeHtml(String(upper))}% | Lower: ${escapeHtml(String(lower))}%<br>
+        <span id="current-price-${escapeHtml(sym)}" style="font-weight: bold; color: #2c3e50;">${initialPriceHtml}</span><br>
+        <span id="profit-loss-${escapeHtml(sym)}" style="font-weight: bold;">${escapeHtml(initialPnl)}</span><br>
+        Upper: ${escapeHtml(String(upper))}% | Lower: ${escapeHtml(String(lower))}%${
+          stock.dayChangePct != null && !isNaN(Number(stock.dayChangePct))
+            ? ` · 当日 ${Number(stock.dayChangePct) >= 0 ? '+' : ''}${Number(stock.dayChangePct).toFixed(2)}%`
+            : ''
+        }<br>
         <small>Added: ${escapeHtml(added)}</small>
       `;
 
@@ -558,7 +792,14 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     return false;
   }
   if (request && request.type === 'updateRealTimePrices') {
-    updateRealTimeStockPrices();
+    // SW 已写入 storage：只重绘，避免再打一轮网络把 UI 打回「暂不可用」
+    paintMonitoredPricesFromStorage();
+    sendResponse({ ok: true });
+  } else if (request && request.type === 'priceThresholdBreach') {
+    const fold = document.getElementById('stock-monitor');
+    if (fold) fold.open = true;
+    if (typeof window.refreshDisciplineUI === 'function') window.refreshDisciplineUI();
+    if (typeof window.switchDisciplineTab === 'function') window.switchDisciplineTab('alerts');
     sendResponse({ ok: true });
   } else if (request && request.type === 'updateMarketStatus') {
     updateMarketStatus();
@@ -573,7 +814,7 @@ document.addEventListener('DOMContentLoaded', () => {
   updateMarketStatus();
 
   setTimeout(() => {
-    updateRealTimeStockPrices();
+    updateRealTimeStockPrices({ force: true });
     try {
       chrome.runtime.sendMessage({ type: 'refreshPricesNow' });
     } catch (e) { /* sw may be asleep */ }
@@ -585,7 +826,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const refreshBtn = document.getElementById('refresh-prices');
   if (refreshBtn) {
     refreshBtn.addEventListener('click', () => {
-      updateRealTimeStockPrices();
+      updateRealTimeStockPrices({ force: true });
       try {
         chrome.runtime.sendMessage({ type: 'refreshPricesNow' });
       } catch (e) { /* ignore */ }
@@ -593,9 +834,10 @@ document.addEventListener('DOMContentLoaded', () => {
   }
 });
 
+// 页面轮询降频；主要靠 SW。失败时保留缓存价，不再闪错。
 setInterval(() => {
   updateRealTimeStockPrices();
-}, 30000);
+}, 60000);
 
 setInterval(() => {
   updateMarketStatus();

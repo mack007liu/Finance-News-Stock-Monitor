@@ -942,6 +942,27 @@ button:hover {
   background-color: #e8f6f3;
 }
 
+#discipline-positions-list li.discipline-position-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.discipline-position-main {
+  flex: 1;
+  min-width: 0;
+}
+
+.discipline-position-remove {
+  flex-shrink: 0;
+  background: #e74c3c !important;
+  padding: 4px 10px !important;
+  font-size: 12px !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+
 @media (max-width: 768px) {
   .discipline-form-row label {
     flex: 1 1 100%;
@@ -1455,12 +1476,115 @@ button:hover {
   color: #2c3e50;
 }
 
-.license-modal-lead {
-  color: #5d6d7e;
-  font-size: 0.92em;
-  margin: 0 0 12px;
-  line-height: 1.45;
+.license-value-list {
+  margin: 0 0 14px;
+  padding-left: 1.15em;
+  color: #34495e;
+  font-size: 0.9em;
+  line-height: 1.55;
 }
+
+.license-value-list li {
+  margin-bottom: 4px;
+}
+
+.discipline-rules-pro-block.is-locked {
+  opacity: 0.72;
+  position: relative;
+}
+
+.discipline-pro-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 10px 12px;
+  background: #fff7e6;
+  border: 1px solid #f5c16c;
+  border-radius: 6px;
+  font-size: 0.9em;
+  color: #8a5a00;
+}
+
+.discipline-upgrade-mini {
+  background: #2c3e50 !important;
+  padding: 6px 10px !important;
+  font-size: 12px !important;
+  margin: 0 !important;
+  white-space: nowrap;
+}
+
+.discipline-review-range {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+
+.discipline-range-btn {
+  background: #ecf0f1 !important;
+  color: #2c3e50 !important;
+  padding: 6px 12px !important;
+  font-size: 13px !important;
+  margin: 0 !important;
+  box-shadow: none !important;
+}
+
+.discipline-range-btn.active {
+  background: #3498db !important;
+  color: #fff !important;
+}
+
+.discipline-copy-weekly.locked {
+  background: #95a5a6 !important;
+}
+
+.discipline-force-tag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  font-size: 11px;
+  background: #e74c3c;
+  color: #fff;
+  border-radius: 3px;
+}
+
+.discipline-review-top-item.forced {
+  border-left-color: #e74c3c;
+  background: #fdf2f2;
+}
+
+.discipline-review-forced {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 12px;
+}
+
+.discipline-forced-item {
+  background: #fff;
+  border-left: 4px solid #f39c12;
+  padding: 8px 10px;
+  margin-bottom: 6px;
+  border-radius: 4px;
+}
+
+.discipline-forced-item.highlight {
+  border-left-color: #e74c3c;
+  background: #fdf2f2;
+}
+
+.ai-usage-hint {
+  margin: 0 0 10px;
+  font-size: 0.88em;
+  color: #5d6d7e;
+}
+
+.ai-usage-hint.warn {
+  color: #c0392b;
+  font-weight: 600;
+}
+
 
 .license-steps {
   margin: 0 0 16px;

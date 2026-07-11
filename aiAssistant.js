@@ -42,6 +42,10 @@ const AI_SYSTEM_PROMPT = `你是「美股纪律复盘教练」，不是荐股助
 3. 用中文、分点、简洁；明确这不是投资建议
 不要使用 Markdown 符号（不要用 #、*、- 列表符、**加粗**）。用「1. 2.」编号和换行分段即可。`;
 
+if (typeof window !== 'undefined') {
+  window.applyAiLicenseGates = async function applyAiLicenseGatesStub() { /* replaced in initAiAssistant */ };
+}
+
 function aiStorageGet(keys, area) {
   const store = area === 'sync' ? chrome.storage.sync : chrome.storage.local;
   return new Promise((resolve) => store.get(keys, resolve));
@@ -440,6 +444,7 @@ function buildAiAssistantShellHtml() {
       <p class="ai-context-hint">结合近 7 日复盘与持仓提问。密钥仅存本机，默认不荐股。</p>
 
       <div class="ai-quick-row">${quickBtns}</div>
+      <p id="ai-usage-hint" class="ai-usage-hint"></p>
 
       <details id="ai-config-fold" class="ai-config-fold">
         <summary>API 与模型设置</summary>
@@ -456,9 +461,10 @@ function buildAiAssistantShellHtml() {
           <div id="api-status" class="ai-api-status"></div>
         </div>
         <div class="ai-compare-section">
-          <div class="ai-compare-title">选用模型（1–3 个，默认可只选 1 个）</div>
+          <div class="ai-compare-title" id="ai-compare-title">选用模型</div>
           <div class="ai-compare-checks">${compareChecks}</div>
           <div id="ai-compare-hint" class="ai-compare-hint">已选 1/3</div>
+          <p id="ai-multi-lock-hint" class="ai-context-hint" hidden>Free 仅 1 个模型；升级 Pro 可多模型对比。</p>
         </div>
       </details>
 
@@ -548,11 +554,25 @@ function initAiAssistant() {
   apiTypeSelect.addEventListener('change', loadSelectedKey);
 
   document.querySelectorAll('.ai-compare-check').forEach((el) => {
-    el.addEventListener('change', () => {
+    el.addEventListener('change', async () => {
       const checked = document.querySelectorAll('.ai-compare-check:checked');
       if (checked.length === 0) {
         el.checked = true;
         alert('至少选择 1 个模型');
+      }
+      if (typeof canUseAiMultiModel === 'function') {
+        const multi = await canUseAiMultiModel(
+          document.querySelectorAll('.ai-compare-check:checked').length
+        );
+        if (!multi.ok) {
+          el.checked = false;
+          const still = document.querySelectorAll('.ai-compare-check:checked');
+          if (still.length === 0) {
+            const first = document.querySelector('.ai-compare-check');
+            if (first) first.checked = true;
+          }
+          alert(multi.message);
+        }
       }
       updateCompareCheckboxLimit();
     });
@@ -575,10 +595,23 @@ function initAiAssistant() {
     const id = apiTypeSelect.value;
     const key = apiKeyInput.value.trim();
     if (key) await setAiApiKey(id, key);
+    if (typeof getAiUsageStatus === 'function') {
+      const usage = await getAiUsageStatus();
+      if (!usage.ok) {
+        alert(usage.message);
+        if (typeof openLicenseUpgradeModal === 'function') openLicenseUpgradeModal();
+        return;
+      }
+    }
     try {
       const prompt = await buildAiUserPrompt('用三句话确认已读到我的近 7 日复盘摘要，并给一句纪律总评。');
       const text = await callAiProvider(id, prompt, AI_SYSTEM_PROMPT);
+      if (typeof consumeAiUsage === 'function') {
+        await consumeAiUsage(1);
+      }
       await refreshAllAiStatus();
+      if (typeof refreshLicenseUi === 'function') refreshLicenseUi();
+      refreshAiUsageHint();
       alert(`${AI_PROVIDERS[id].label} 测试成功\n\n${text.slice(0, 280)}`);
     } catch (err) {
       alert(`${AI_PROVIDERS[id].label} 测试失败\n${err.message}`);
@@ -596,6 +629,24 @@ function initAiAssistant() {
       alert('请勾选 1–3 个模型');
       if (configFold) configFold.open = true;
       return;
+    }
+
+    if (typeof canUseAiMultiModel === 'function') {
+      const multi = await canUseAiMultiModel(providers.length);
+      if (!multi.ok) {
+        alert(multi.message);
+        if (typeof openLicenseUpgradeModal === 'function') openLicenseUpgradeModal();
+        return;
+      }
+    }
+
+    if (typeof getAiUsageStatus === 'function') {
+      const usage = await getAiUsageStatus();
+      if (!usage.ok) {
+        alert(usage.message);
+        if (typeof openLicenseUpgradeModal === 'function') openLicenseUpgradeModal();
+        return;
+      }
     }
 
     const missing = [];
@@ -621,9 +672,19 @@ function initAiAssistant() {
 
     try {
       const results = await runAiCompare(userMessage);
+      const anyOk = (results || []).some((r) => r.ok);
+      if (anyOk && typeof consumeAiUsage === 'function') {
+        const consumed = await consumeAiUsage(1);
+        if (!consumed.ok) {
+          // 极少见：并发用尽；仍展示结果但不阻断
+          console.warn('ai usage consume failed after success', consumed);
+        }
+      }
       const loadingEl = document.getElementById(loadingId);
       if (loadingEl) loadingEl.remove();
       messagesContainer.innerHTML += renderAiCompareResults(results);
+      if (typeof refreshLicenseUi === 'function') refreshLicenseUi();
+      refreshAiUsageHint();
     } catch (err) {
       const loadingEl = document.getElementById(loadingId);
       if (loadingEl) loadingEl.remove();
@@ -633,6 +694,46 @@ function initAiAssistant() {
     }
     messagesContainer.scrollTop = messagesContainer.scrollHeight;
   }
+
+  async function refreshAiUsageHint() {
+    const el = document.getElementById('ai-usage-hint');
+    if (!el || typeof getAiUsageStatus !== 'function') return;
+    const usage = await getAiUsageStatus();
+    if (usage.isPro) {
+      el.textContent = 'Pro：复盘助手不限次，可多模型对比。';
+      el.classList.remove('warn');
+    } else {
+      el.textContent = `Free：本月剩余 ${usage.remaining}/${usage.limit} 次，仅 1 个模型。`;
+      if (usage.remaining <= 0) el.classList.add('warn');
+      else el.classList.remove('warn');
+    }
+  }
+
+  async function applyAiLicenseGates(status) {
+    const isPro = !!(status && status.isPro);
+    const lockHint = document.getElementById('ai-multi-lock-hint');
+    const title = document.getElementById('ai-compare-title');
+    if (lockHint) lockHint.hidden = isPro;
+    if (title) {
+      title.textContent = isPro
+        ? '选用模型（1–3 个，可对比）'
+        : '选用模型（Free 仅 1 个）';
+    }
+    if (!isPro) {
+      const boxes = document.querySelectorAll('.ai-compare-check');
+      let kept = false;
+      boxes.forEach((el) => {
+        if (el.checked && !kept) {
+          kept = true;
+        } else if (el.checked) {
+          el.checked = false;
+        }
+      });
+      updateCompareCheckboxLimit();
+    }
+    await refreshAiUsageHint();
+  }
+  window.applyAiLicenseGates = applyAiLicenseGates;
 
   document.querySelectorAll('.ai-quick-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -652,6 +753,11 @@ function initAiAssistant() {
   loadSelectedKey();
   refreshAllAiStatus();
   maybeOpenConfigIfNoKeys();
+  if (typeof getLicenseStatus === 'function') {
+    getLicenseStatus().then((s) => applyAiLicenseGates(s));
+  } else {
+    refreshAiUsageHint();
+  }
 }
 
 // 兼容旧代码可能直接调用的函数名

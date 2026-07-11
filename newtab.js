@@ -1,19 +1,6 @@
 // 获取新闻和股票数据的函数
 async function fetchNews() {
-  try {
-    const reutersNews = await fetchReutersNews();
-    const fedDecision = await fetchFedDecision();
-    const usStockNews = await fetchUSStockNews();
-
-    updateNewsList('reuters-news', reutersNews);
-    document.getElementById('fed-decision').textContent = fedDecision;
-    updateNewsList('us-stock-news', usStockNews);
-  } catch (error) {
-    console.error('Failed to fetch news:', error);
-    updateNewsList('reuters-news', [{ title: 'Unable to fetch news. Please try again later.', link: '#' }]);
-    document.getElementById('fed-decision').textContent = 'Unable to fetch the latest rate decision';
-    updateNewsList('us-stock-news', [{ title: 'Unable to fetch news. Please try again later.', link: '#' }]);
-  }
+  /* 产品面已移除新闻模块 */
 }
 
 // 获取路透社财经新闻
@@ -206,136 +193,12 @@ function updateMarketStatus() {
   statusElement.textContent = statusText;
 }
 
-// 更新加密货币价格（支持多法币：USD / CNY / JPY）
+// 更新加密货币价格（已移除）
 async function updateCryptoPrices() {
-  console.log('Updating crypto prices...');
-  const now = Date.now();
-  cryptoConfig.lastUpdate = now;
-
-  try {
-    // 同时获取多种法币报价（USD / CNY / JPY）
-    const vs = ['usd', 'cny', 'jpy'];
-
-    // 使用 coingecko id 请求实时价格
-    const [btcData, ethData] = await Promise.all([
-      fetchCryptoPrice('bitcoin', vs),
-      fetchCryptoPrice('ethereum', vs)
-    ]);
-
-    // 检查价格变化
-    if (btcData?.prices?.usd && cryptoConfig.lastPrices.btc) {
-      const change = Math.abs((btcData.prices.usd - cryptoConfig.lastPrices.btc) / cryptoConfig.lastPrices.btc * 100);
-      if (change >= cryptoConfig.priceAlertThreshold) {
-        sendNotification(`BTC price changed by ${change.toFixed(2)}%: $${btcData.prices.usd.toFixed(0)}`);
-      }
-    }
-    if (ethData?.prices?.usd && cryptoConfig.lastPrices.eth) {
-      const change = Math.abs((ethData.prices.usd - cryptoConfig.lastPrices.eth) / cryptoConfig.lastPrices.eth * 100);
-      if (change >= cryptoConfig.priceAlertThreshold) {
-        sendNotification(`ETH price changed by ${change.toFixed(2)}%: $${ethData.prices.usd.toFixed(2)}`);
-      }
-    }
-
-    // 更新最新价格记录
-    if (btcData?.prices?.usd) cryptoConfig.lastPrices.btc = btcData.prices.usd;
-    if (ethData?.prices?.usd) cryptoConfig.lastPrices.eth = ethData.prices.usd;
-
-    updateCryptoDisplay('btc', btcData, vs);
-    updateCryptoDisplay('eth', ethData, vs);
-
-  } catch (error) {
-    console.error('Failed to update crypto prices:', error);
-  }
+  /* 产品面已移除加密货币模块 */
 }
 
-// 更新单个加密货币显示（支持多币种展示）
-// symbol 参数用于 DOM id（例如 'btc' / 'eth'），data 为 fetchCryptoPrice 返回的 { prices, changes }
-function updateCryptoDisplay(symbol, data, vsCurrencies = ['usd', 'cny', 'jpy']) {
-  const priceElement = document.getElementById(`${symbol}-current-price`);
-  const changeElement = document.getElementById(`${symbol}-change`);
-  const timeElement = document.getElementById(`${symbol}-update-time`);
-
-  if (!priceElement || !data) return;
-
-  try {
-    const prices = data.prices || {};
-    const changes = data.changes || {};
-
-    // 把可能的字符串数值转成 number（防止 undefined / 字符串导致比较错误）
-    const normalize = (v) => {
-      if (v === null || v === undefined) return null;
-      const n = Number(v);
-      return Number.isFinite(n) ? n : null;
-    };
-
-    const usdPrice = normalize(prices.usd);
-    const usdChangeNum = normalize(changes.usd);
-
-    const nf = (currency, value) => {
-      try {
-        const locale = currency === 'cny' ? 'zh-CN' : (currency === 'jpy' ? 'ja-JP' : 'en-US');
-        return new Intl.NumberFormat(locale, { style: 'currency', currency: currency.toUpperCase() }).format(value);
-      } catch (e) {
-        return `${value}`;
-      }
-    };
-
-    const usdDisplay = usdPrice !== null ? `${nf('usd', usdPrice)}` : 'N/A';
-    const usdChange = usdChangeNum !== null ? `${usdChangeNum >= 0 ? '↗' : '↘'} ${usdChangeNum.toFixed(2)}% (24h)` : '—';
-
-    // 其它法币行，显示若无数据则显示 '—'
-    const otherLines = vsCurrencies.filter(v => v !== 'usd').map(v => {
-      const p = normalize(prices[v]);
-      const c = normalize(changes[v]);
-      const priceText = p !== null ? nf(v, p) : '—';
-      const changeText = c !== null ? ` ${c >= 0 ? '↗' : '↘'} ${c.toFixed(2)}%` : '';
-      return `<div style="font-size:0.85em; color:#7f8c8d;">${v.toUpperCase()}: ${priceText}${changeText}</div>`;
-    }).join('');
-
-    // 根据是否有 change 值，选择颜色/状态（避免 undefined 被判为负）
-    const changeColor = usdChangeNum === null ? '#7f8c8d' : (usdChangeNum >= 0 ? '#27ae60' : '#e74c3c');
-
-    priceElement.innerHTML = `
-      <div style="font-weight: bold; font-size: 1.1em;">${usdDisplay}</div>
-      <div style="font-size:0.9em; color:${changeColor}">
-        ${usdChange}
-      </div>
-      ${otherLines}
-  ${data && typeof data.crossDiff === 'number' && Math.abs(data.crossDiff) >= 0.01 ? `<div style="font-size:0.85em; color:#e67e22;">Price differs from Binance by ${(data.crossDiff*100).toFixed(2)}%</div>` : ''}
-    `;
-
-    // 更新24小时变化（保留兼容旧元素）
-    if (changeElement) {
-      changeElement.textContent = usdChange;
-      changeElement.classList.remove('positive', 'negative', 'neutral');
-      if (usdChangeNum === null) {
-        changeElement.classList.add('neutral');
-      } else if (usdChangeNum >= 0) {
-        changeElement.classList.add('positive');
-      } else {
-        changeElement.classList.add('negative');
-      }
-    }
-
-    // 更新时间
-    if (timeElement) {
-      timeElement.textContent = `Updated: ${new Date().toLocaleTimeString()}`;
-    }
-
-    // 添加更新动画
-    priceElement.style.transition = 'all 0.3s ease';
-    priceElement.style.transform = 'scale(1.05)';
-    setTimeout(() => {
-      priceElement.style.transform = 'scale(1)';
-    }, 300);
-
-    console.log(`Updated ${symbol.toUpperCase()} prices: USD ${usdPrice !== null ? usdPrice : 'N/A'}`);
-  } catch (e) {
-    console.error('Failed to render crypto display:', e);
-  }
-}
-
-// 获取加密货币价格（支持传入多个对比币种，如 ['usd','cny','jpy']）
+//// 获取加密货币价格（支持传入多个对比币种，如 ['usd','cny','jpy']）
 // 返回 { prices: { usd: number, cny: number, ... }, changes: { usd: number, ... } }
 async function fetchCryptoPrice(symbol, vsCurrencies = ['usd']) {
   try {
@@ -837,6 +700,11 @@ async function ensureStockMonitoredFromDiscipline(trade) {
       return { added: false, updated: false, reason: 'exists' };
     }
 
+    // 卖出且尚未监控：不新建监控条目（避免成本占位噪音）
+    if (trade.direction === 'sell') {
+      return { added: false, reason: 'skip_sell' };
+    }
+
     const gate = await assertMonitorQuota(monitoredStocks.length);
     if (!gate.ok) {
       return { added: false, reason: 'quota', message: gate.message };
@@ -1194,211 +1062,13 @@ async function checkMarketAlerts(force = false) {
 }
 
 // 智能财务回复系统
-function intelligentFinanceResponse(userInput) {
-  const lower = userInput.toLowerCase();
-  
-  // 扩展的财务知识库
-  const knowledgeBase = {
-    // 基础投资概念
-    "stock": "A stock represents ownership in a company. It may provide capital gains and dividends but carries market risk. 💡 Tip: Research company fundamentals before investing and diversify your portfolio.",
-    "fund": "A fund pools money to invest in assets like stocks and bonds, offering diversification but charging fees. 💡 Tip: Choose low-cost index funds for long-term investing.",
-    "bond": "A bond is a fixed-income instrument. You lend money to the issuer and receive interest and principal back. 💡 Tip: Suitable for conservative investors, but watch for credit risk.",
-    "etf": "An ETF is an exchange-traded fund that tracks an index or basket of assets and trades like a stock. 💡 Tip: Low fees, good liquidity, ideal for long-term investing.",
-    "mutual fund": "A mutual fund pools money from many investors to buy securities. 💡 Tip: Compare expense ratios and historical performance before investing.",
-    
-    // 主要股票代码识别
-    "aapl": "Apple Inc. (AAPL) - Technology giant known for iPhone, iPad, Mac, and services. 💡 Tip: Consider Apple's ecosystem strength, services growth, and innovation pipeline when evaluating.",
-    "googl": "Alphabet Inc. (GOOGL) - Google's parent company, dominant in search, cloud, and AI. 💡 Tip: Watch for AI developments, cloud growth, and regulatory challenges.",
-    "msft": "Microsoft Corporation (MSFT) - Software leader with Azure cloud, Office, and gaming. 💡 Tip: Focus on cloud transformation, AI integration, and enterprise adoption.",
-    "amzn": "Amazon.com Inc. (AMZN) - E-commerce and cloud computing leader. 💡 Tip: Consider AWS growth, retail margins, and international expansion.",
-    "tsla": "Tesla Inc. (TSLA) - Electric vehicle and clean energy company. 💡 Tip: Monitor EV adoption, energy storage growth, and autonomous driving progress.",
-    "meta": "Meta Platforms Inc. (META) - Social media and VR/AR company. 💡 Tip: Watch for metaverse investments, advertising trends, and user engagement.",
-    "nvda": "NVIDIA Corporation (NVDA) - Graphics and AI chip leader. 💡 Tip: Focus on AI demand, data center growth, and gaming market trends.",
-    "nflx": "Netflix Inc. (NFLX) - Streaming entertainment platform. 💡 Tip: Monitor subscriber growth, content spending, and competition in streaming.",
-    "spy": "SPDR S&P 500 ETF (SPY) - Tracks the S&P 500 index. 💡 Tip: Low-cost way to invest in the entire US stock market.",
-    "qqq": "Invesco QQQ Trust (QQQ) - Tracks the NASDAQ-100 index. 💡 Tip: Tech-heavy ETF for exposure to major technology companies.",
-    "^gspc": "S&P 500 Index (^GSPC) - Broad market index of 500 large US companies. 💡 Tip: Consider as a benchmark for overall market performance.",
-    "^dji": "Dow Jones Industrial Average (^DJI) - Price-weighted index of 30 large US companies. 💡 Tip: One of the oldest and most watched market indicators.",
-    "^ixic": "NASDAQ Composite (^IXIC) - Technology-heavy index of all NASDAQ stocks. 💡 Tip: Good indicator of tech sector performance.",
-    "brk": "Berkshire Hathaway (BRK.A/BRK.B) - Warren Buffett's conglomerate. 💡 Tip: Consider the company's diverse holdings and value investing approach.",
-    "jpm": "JPMorgan Chase (JPM) - Largest US bank. 💡 Tip: Monitor interest rate environment and loan growth.",
-    "j&j": "Johnson & Johnson (JNJ) - Healthcare and consumer goods company. 💡 Tip: Consider dividend history and healthcare trends.",
-    "pg": "Procter & Gamble (PG) - Consumer goods company. 💡 Tip: Stable dividend payer, watch for consumer spending trends.",
-    "ko": "Coca-Cola (KO) - Beverage company. 💡 Tip: Global brand strength and dividend consistency.",
-    "wmt": "Walmart (WMT) - Retail giant. 💡 Tip: Monitor e-commerce growth and consumer spending patterns.",
-    "v": "Visa (V) - Payment processing company. 💡 Tip: Beneficiary of digital payment trends and global commerce growth.",
-    "ma": "Mastercard (MA) - Payment processing company. 💡 Tip: Similar to Visa, benefits from cashless society trends.",
-    "dis": "Disney (DIS) - Entertainment and media company. 💡 Tip: Watch streaming growth, theme park recovery, and content investments.",
-    "adbe": "Adobe (ADBE) - Software company. 💡 Tip: Monitor creative software demand and digital transformation trends.",
-    "crm": "Salesforce (CRM) - Customer relationship management software. 💡 Tip: Watch for enterprise software adoption and cloud growth.",
-    "orcl": "Oracle (ORCL) - Database and cloud company. 💡 Tip: Monitor cloud migration trends and enterprise software demand.",
-    "intc": "Intel (INTC) - Semiconductor company. 💡 Tip: Watch for manufacturing capacity and competition in chip market.",
-    "amd": "Advanced Micro Devices (AMD) - Semiconductor company. 💡 Tip: Monitor data center and gaming chip demand.",
-    "pypl": "PayPal (PYPL) - Digital payments company. 💡 Tip: Watch for e-commerce growth and digital wallet adoption.",
-    
-    // 市场概念
-    "bull market": "A bull market is a prolonged period of rising prices and strong investor confidence. 💡 Tip: Stay rational, avoid over-optimism, and rebalance regularly.",
-    "bear market": "A bear market is a prolonged period of falling prices, often tied to economic slowdowns. 💡 Tip: Stay calm, consider buying quality assets at lower prices.",
-    "volatility": "Volatility measures price fluctuation. 💡 Tip: High volatility means higher risk - adjust your strategy accordingly.",
-    "market cap": "Market capitalization is the total value of a company's shares. 💡 Tip: Large-cap stocks are generally more stable, small-caps offer higher growth potential.",
-    
-    // 经济指标
-    "interest rate": "Interest rate is the cost of borrowing. It influences the economy and markets broadly. 💡 Tip: Watch central bank policies - rising rates typically hurt bonds.",
-    "inflation": "Inflation is a sustained increase in price levels, reducing purchasing power. 💡 Tip: Seek returns above inflation rate, consider inflation-protected investments.",
-    "gdp": "GDP measures total economic output. 💡 Tip: GDP growth usually benefits stocks, but focus on quality, not just quantity.",
-    "unemployment": "Unemployment rate indicates economic health. 💡 Tip: Low unemployment often leads to higher wages and inflation.",
-    
-    // 投资策略
-    "diversification": "Diversification spreads investments across assets and sectors to reduce overall risk. 💡 Tip: Don't put all your eggs in one basket.",
-    "rebalancing": "Rebalancing adjusts your portfolio periodically to maintain target asset allocation. 💡 Tip: Review quarterly or annually.",
-    "dollar cost averaging": "DCA invests fixed amounts regularly regardless of market conditions. 💡 Tip: Reduces timing risk, ideal for long-term investors.",
-    "value investing": "Value investing focuses on undervalued stocks with strong fundamentals. 💡 Tip: Requires patience and thorough analysis.",
-    "growth investing": "Growth investing targets companies with above-average growth potential. 💡 Tip: Higher risk but potentially higher returns.",
-    
-    // 财务比率
-    "p/e ratio": "Price-to-earnings ratio compares stock price to earnings per share. 💡 Tip: Low P/E may indicate undervaluation, but consider industry context.",
-    "debt to equity": "Debt-to-equity ratio measures financial leverage. 💡 Tip: Lower ratios are generally safer, but compare within industry standards.",
-    "roe": "Return on equity measures company profitability. 💡 Tip: High ROE indicates efficient capital usage.",
-    "current ratio": "Current ratio measures short-term liquidity. 💡 Tip: Above 1.0 is generally healthy, but varies by industry.",
-    
-    // 风险管理
-    "risk management": "Risk management involves identifying and mitigating investment risks. 💡 Tip: Know your risk tolerance and diversify accordingly.",
-    "stop loss": "Stop loss is a preset sell price to limit losses. 💡 Tip: Set reasonable stop-loss levels to avoid emotional decisions.",
-    "portfolio": "A portfolio is your collection of investments. 💡 Tip: Review and adjust regularly to meet your investment goals.",
-    "asset allocation": "Asset allocation distributes investments across different asset classes. 💡 Tip: Balance risk and return based on your age and goals.",
-    
-    // 常见问题
-    "how to invest": "Investment steps: 1) Set goals 2) Assess risk tolerance 3) Choose investment vehicles 4) Diversify 5) Review regularly. 💡 Tip: Start small and keep learning.",
-    "when to buy": "Buy when: 1) Market is down 2) Quality companies are undervalued 3) Regular dollar-cost averaging. 💡 Tip: Don't try to time the market - invest consistently.",
-    "when to sell": "Sell when: 1) Investment goals are met 2) Fundamentals deteriorate 3) You need the money. 💡 Tip: Avoid panic selling - stay rational.",
-    "how much to invest": "Invest what you can afford to lose. 💡 Tip: Follow the 50/30/20 rule: 50% needs, 30% wants, 20% savings/investments.",
-    "where to invest": "Consider: 1) Your risk tolerance 2) Investment timeline 3) Diversification needs. 💡 Tip: Start with low-cost index funds.",
-    
-    // 投资工具
-    "index fund": "An index fund tracks a market index. 💡 Tip: Low fees, broad diversification, ideal for beginners.",
-    "dividend": "Dividends are company profit distributions to shareholders. 💡 Tip: Look for companies with consistent dividend growth.",
-    "capital gains": "Capital gains are profits from selling investments. 💡 Tip: Hold investments over a year for lower tax rates.",
-    "compound interest": "Compound interest earns returns on previous returns. 💡 Tip: Start early - time is your greatest asset in investing.",
-    
-    // 市场分析
-    "technical analysis": "Technical analysis studies price patterns and trends. 💡 Tip: Use with fundamental analysis for better decisions.",
-    "fundamental analysis": "Fundamental analysis evaluates company financials and business prospects. 💡 Tip: Focus on long-term value, not short-term noise.",
-    "market timing": "Market timing attempts to predict price movements. 💡 Tip: Very difficult - focus on time in market, not timing the market.",
-    
-    // 税务相关
-    "tax loss harvesting": "Tax loss harvesting sells losing investments to offset gains. 💡 Tip: Can reduce tax burden but don't let taxes drive all decisions.",
-    "roth ira": "Roth IRA offers tax-free growth and withdrawals. 💡 Tip: Great for young investors with lower current tax rates.",
-    "401k": "401(k) is an employer-sponsored retirement plan. 💡 Tip: Contribute at least enough to get employer match.",
-    
-    // 加密货币
-    "cryptocurrency": "Cryptocurrency is digital currency using blockchain technology. 💡 Tip: Highly volatile - only invest what you can afford to lose.",
-    "bitcoin": "Bitcoin is the first and largest cryptocurrency. 💡 Tip: Consider it a high-risk, high-reward speculative investment.",
-    "blockchain": "Blockchain is the technology behind cryptocurrencies. 💡 Tip: Has applications beyond crypto - research before investing."
-  };
-  
-  // 智能匹配算法
-  for (const [keyword, response] of Object.entries(knowledgeBase)) {
-    if (lower.includes(keyword)) {
-      return response;
-    }
-  }
-  
-  // 模糊匹配
-  const fuzzyMatches = {
-    "invest": "Investment involves putting money into assets to generate returns. 💡 Tip: Start with education, then small amounts, and diversify your portfolio.",
-    "money": "Money management is crucial for financial success. 💡 Tip: Budget, save, invest, and avoid unnecessary debt.",
-    "save": "Saving is setting aside money for future use. 💡 Tip: Pay yourself first - automate savings before spending.",
-    "budget": "A budget tracks income and expenses. 💡 Tip: Use the 50/30/20 rule and review monthly.",
-    "retirement": "Retirement planning ensures financial security in later years. 💡 Tip: Start early, maximize employer matches, and consider tax-advantaged accounts.",
-    "debt": "Debt management is crucial for financial health. 💡 Tip: Pay high-interest debt first, avoid unnecessary borrowing.",
-    "credit": "Credit affects your ability to borrow money. 💡 Tip: Pay bills on time, keep credit utilization low, and monitor your credit report.",
-    "insurance": "Insurance protects against financial losses. 💡 Tip: Get adequate coverage for health, life, and property.",
-    "real estate": "Real estate can be a good investment. 💡 Tip: Consider location, market trends, and your ability to manage property.",
-    "gold": "Gold is often seen as a hedge against inflation. 💡 Tip: Consider as a small part of a diversified portfolio.",
-    "emergency fund": "An emergency fund covers unexpected expenses. 💡 Tip: Aim for 3-6 months of expenses in a high-yield savings account."
-  };
-  
-  for (const [keyword, response] of Object.entries(fuzzyMatches)) {
-    if (lower.includes(keyword)) {
-      return response;
-    }
-  }
-  
-  // 股票代码特殊处理
-  const stockSymbols = [
-    'aapl', 'googl', 'msft', 'amzn', 'tsla', 'meta', 'nvda', 'nflx', 
-    'spy', 'qqq', '^gspc', '^dji', '^ixic', 'brk', 'jpm', 'jnj', 'pg', 
-    'ko', 'wmt', 'v', 'ma', 'dis', 'adbe', 'crm', 'orcl', 'intc', 'amd', 'pypl'
-  ];
-  const isStockSymbol = stockSymbols.some(symbol => lower === symbol || lower.includes(symbol));
-  
-  if (isStockSymbol) {
-    // 如果是股票代码，提供股票相关信息
-    const stockInfo = knowledgeBase[lower] || knowledgeBase[lower.replace(/[^a-z]/g, '')];
-    if (stockInfo) {
-      return stockInfo;
-    }
-    
-    // 通用股票代码回复
-    return `You're asking about a stock symbol! 💡 Stock symbols represent publicly traded companies. To research any stock, consider: 1) Company fundamentals (revenue, earnings, debt) 2) Industry trends and competition 3) Management quality and strategy 4) Valuation metrics (P/E ratio, growth rate) 5) Market conditions and economic factors. Remember: Always do your own research and consider your risk tolerance before investing.`;
-  }
-  
-  // 问题类型分析
-  if (lower.includes("what") || lower.includes("define") || lower.includes("meaning")) {
-    return "That's a great financial question! 💡 While I can't provide specific investment advice, I recommend: 1) Consulting a professional financial advisor 2) Reading financial education books 3) Following reputable financial news 4) Starting with small investments to learn. Remember: All investments carry risk.";
-  }
-  
-  if (lower.includes("how") || lower.includes("should i") || lower.includes("advice")) {
-    return "For investment guidance, consider: 1) Your risk tolerance and timeline 2) Diversification across asset classes 3) Low-cost investment options 4) Regular portfolio reviews. 💡 Always consult a licensed financial advisor for personalized advice.";
-  }
-  
-  if (lower.includes("when") || lower.includes("timing") || lower.includes("best time")) {
-    return "Market timing is extremely difficult. Instead, focus on: 1) Time in the market, not timing the market 2) Dollar-cost averaging 3) Long-term investment horizon 4) Staying disciplined during market volatility. 💡 Remember: Consistency beats perfection.";
-  }
-  
-  if (lower.includes("why") || lower.includes("reason") || lower.includes("cause")) {
-    return "Understanding the 'why' behind financial decisions is crucial. Consider: 1) Economic factors 2) Market psychology 3) Company fundamentals 4) Global events. 💡 Always do your own research and consult professionals.";
-  }
-  
-  if (lower.includes("price") || lower.includes("value") || lower.includes("worth") || lower.includes("expensive") || lower.includes("cheap")) {
-    return "Valuation analysis involves: 1) Examining company fundamentals 2) Comparing to industry peers 3) Considering market conditions 4) Using multiple valuation methods. 💡 Remember: Price and value are different concepts.";
-  }
-  
-  if (lower.includes("market") || lower.includes("trend") || lower.includes("forecast") || lower.includes("prediction")) {
-    return "Market analysis requires: 1) Understanding economic indicators 2) Following industry trends 3) Monitoring company performance 4) Staying informed about policy changes. 💡 Tip: Don't follow the crowd blindly - think independently.";
-  }
-  
-  if (lower.includes("risk") || lower.includes("safe") || lower.includes("dangerous") || lower.includes("lose")) {
-    return "Risk management is essential: 1) Understand your risk tolerance 2) Diversify your investments 3) Set appropriate asset allocation 4) Have an emergency fund. 💡 Remember: Higher potential returns usually mean higher risk.";
-  }
-  
-  // 默认回复
-  return "Thank you for your financial question! 💡 While I can't provide specific investment advice, I recommend: 1) Consulting a licensed financial advisor 2) Continuing your financial education 3) Staying informed about market developments 4) Developing a personalized investment strategy. Remember: All investments carry risk, and past performance doesn't guarantee future results.";
+function intelligentFinanceResponse() {
+  return '';
 }
 
 // Fallback responses in English
-function fallbackResponse(userInput) {
-  const responses = {
-    "stock": "A stock represents ownership in a company. It may provide capital gains and dividends but carries market risk.",
-    "fund": "A fund pools money to invest in assets like stocks and bonds, offering diversification but charging fees.",
-    "bond": "A bond is a fixed-income instrument. You lend money to the issuer and receive interest and principal back.",
-    "interest": "Interest rate is the cost of borrowing. It influences the economy and markets broadly.",
-    "inflation": "Inflation is a sustained increase in price levels, reducing purchasing power. Aim for returns above inflation.",
-    "diversification": "Diversification spreads investments across assets and sectors to reduce overall risk.",
-    "p/e": "Price-to-earnings (P/E) ratio compares a stock's price to its earnings per share; context matters for interpretation.",
-    "bull": "A bull market is a prolonged period of rising prices and strong investor confidence.",
-    "bear": "A bear market is a prolonged period of falling prices, often tied to economic slowdowns.",
-    "etf": "An ETF is an exchange-traded fund that tracks an index or basket of assets and trades like a stock."
-  };
-
-  const lower = userInput.toLowerCase();
-  for (const [keyword, response] of Object.entries(responses)) {
-    if (lower.includes(keyword)) {
-      return response;
-    }
-  }
-
-  return "Sorry, I can't answer that specific question right now. Try asking about basics like stocks, funds, or bonds. For professional advice, consult a licensed financial advisor.";
+function fallbackResponse() {
+  return '';
 }
 
 // 监听来自background script的消息
@@ -1413,29 +1083,10 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   // crypto / news 已从产品面移除，忽略相关消息
 });
 
-// 加密货币配置
-const cryptoConfig = {
-  updateInterval: 15000,          // 默认更新间隔 15 秒
-  activeHoursInterval: 10000,     // 活跃时段更新间隔 10 秒
-  inactiveHoursInterval: 30000,   // 非活跃时段更新间隔 30 秒
-  priceAlertThreshold: 1.0,       // 价格变化提醒阈值 1.0%
-  isAutoUpdate: true,             // 自动更新开关
-  lastPrices: {},                 // 上次价格记录
-  lastUpdate: null,               // 上次更新时间
-};
-
-// 判断是否是加密货币活跃时段（UTC 0-8, 16-24 较活跃）
-function isCryptoActiveHours() {
-  const hour = new Date().getUTCHours();
-  return (hour >= 0 && hour < 8) || hour >= 16;
-}
-
-// 获取当前应该使用的更新间隔
-function getCryptoUpdateInterval() {
-  return isCryptoActiveHours() ? 
-    cryptoConfig.activeHoursInterval : 
-    cryptoConfig.inactiveHoursInterval;
-}
+// 加密货币配置已移除（保留空对象避免遗留引用报错）
+const cryptoConfig = { lastUpdate: null, lastPrices: {}, isAutoUpdate: false };
+function isCryptoActiveHours() { return false; }
+function getCryptoUpdateInterval() { return 60000; }
 
 // 页面加载：仅保留价格监控（纪律模块由 discipline.js 自行初始化）
 document.addEventListener('DOMContentLoaded', function() {

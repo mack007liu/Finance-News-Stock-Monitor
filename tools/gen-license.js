@@ -7,6 +7,8 @@
  *   node tools/gen-license.js 30        # 30 天
  *   node tools/gen-license.js 90        # 90 天（季付可自定）
  *   node tools/gen-license.js 30 3      # 一次生成 3 个码
+ *
+ * 续费：用户激活时按「码内剩余天数」叠加到当前 Pro 到期日（非简单取较晚到期日）。
  */
 
 const crypto = require('crypto');

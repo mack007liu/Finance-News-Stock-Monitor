@@ -9,6 +9,41 @@ const LICENSE_SECRET = 'dx-discipline-executor-v1-manual-2026';
 const LICENSE_PRODUCT = 'DX7';
 const LICENSE_PRICE_LABEL = '$7.9/月';
 const LICENSE_FREE_MONITOR_LIMIT = 3;
+const LICENSE_FREE_AI_MONTHLY_LIMIT = 10;
+const LICENSE_AI_USAGE_KEY = 'appAiUsage';
+
+/** Free 不可自定义、始终用系统默认的规则字段 */
+const LICENSE_PRO_RULE_KEYS = [
+  'confirmCooldownSeconds',
+  'singlePositionCapPct',
+  'sectorCapPct',
+  'stopLossPct',
+  'takeProfitPct',
+  'emotionAlertThreshold',
+  'cooldownHours',
+  'afterHoursSizeWarningPct',
+  'averagingDownDropPct',
+  'revengeTradeCooldownMinutes',
+  'maxDailyTrades',
+  'pdtAccountEquity',
+  'pdtLookbackTradingDays',
+  'isMarginAccount',
+  'pdtEnabled'
+];
+
+function getLicenseFeatures(isPro) {
+  const pro = !!isPro;
+  return {
+    customRules: pro,
+    reviewDaysOptions: pro ? [7, 30, 90] : [7],
+    reviewExport: pro,
+    reviewForceHighlight: pro,
+    reviewLongRange: pro,
+    aiMonthlyLimit: pro ? Infinity : LICENSE_FREE_AI_MONTHLY_LIMIT,
+    aiMultiModel: pro,
+    monitorLimit: pro ? Infinity : LICENSE_FREE_MONITOR_LIMIT
+  };
+}
 
 function licenseStorageGet(keys) {
   return new Promise((resolve) => chrome.storage.local.get(keys, resolve));
@@ -95,7 +130,8 @@ async function getLicenseStatus() {
       expiresAt: rec.expiresAt,
       isPro: true,
       monitorLimit: Infinity,
-      priceLabel: LICENSE_PRICE_LABEL
+      priceLabel: LICENSE_PRICE_LABEL,
+      features: getLicenseFeatures(true)
     };
   }
   return {
@@ -104,8 +140,68 @@ async function getLicenseStatus() {
     expiresAt: null,
     isPro: false,
     monitorLimit: LICENSE_FREE_MONITOR_LIMIT,
-    priceLabel: LICENSE_PRICE_LABEL
+    priceLabel: LICENSE_PRICE_LABEL,
+    features: getLicenseFeatures(false)
   };
+}
+
+function getAiUsageMonthKey(d) {
+  const x = d || new Date();
+  return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}`;
+}
+
+async function getAiUsageStatus() {
+  const license = await getLicenseStatus();
+  if (license.isPro) {
+    return { ok: true, isPro: true, used: 0, limit: Infinity, remaining: Infinity, monthKey: getAiUsageMonthKey() };
+  }
+  const data = await licenseStorageGet([LICENSE_AI_USAGE_KEY]);
+  const usage = data[LICENSE_AI_USAGE_KEY] || {};
+  const monthKey = getAiUsageMonthKey();
+  const used = usage.monthKey === monthKey ? (Number(usage.count) || 0) : 0;
+  const limit = LICENSE_FREE_AI_MONTHLY_LIMIT;
+  const remaining = Math.max(0, limit - used);
+  return {
+    ok: remaining > 0,
+    isPro: false,
+    used,
+    limit,
+    remaining,
+    monthKey,
+    message: remaining > 0
+      ? `本月复盘助手剩余 ${remaining}/${limit} 次`
+      : `Free 本月复盘助手已用完（${limit} 次）。升级 Pro 不限次。`
+  };
+}
+
+async function consumeAiUsage(count) {
+  const n = Math.max(1, Number(count) || 1);
+  const license = await getLicenseStatus();
+  if (license.isPro) return { ok: true, isPro: true };
+  const status = await getAiUsageStatus();
+  if (status.remaining < n) {
+    return { ok: false, reason: 'quota', message: status.message, status };
+  }
+  const payload = {};
+  payload[LICENSE_AI_USAGE_KEY] = {
+    monthKey: status.monthKey,
+    count: status.used + n
+  };
+  await licenseStorageSet(payload);
+  return { ok: true, isPro: false, used: status.used + n, limit: status.limit };
+}
+
+async function canUseAiMultiModel(selectedCount) {
+  const license = await getLicenseStatus();
+  if (license.isPro) return { ok: true, isPro: true };
+  if ((Number(selectedCount) || 0) > 1) {
+    return {
+      ok: false,
+      reason: 'multi',
+      message: `Free 仅支持 1 个模型。升级 Pro（${LICENSE_PRICE_LABEL}）可多模型对比。`
+    };
+  }
+  return { ok: true, isPro: false };
 }
 
 async function isProLicense() {
@@ -152,16 +248,31 @@ async function redeemLicenseCode(rawCode) {
   }
 
   const current = await loadLicenseRecord();
-  const currentExpiry = (current && current.plan === 'pro' && Number(current.expiresAt) > Date.now())
+  const now = Date.now();
+  const currentExpiry = (current && current.plan === 'pro' && Number(current.expiresAt) > now)
     ? Number(current.expiresAt)
     : 0;
-  const expiresAt = Math.max(parsed.expiresAt, currentExpiry);
+
+  // 码内剩余天数（相对今天 0 点到码到期日），叠加到「当前 Pro 到期」或「现在」
+  const startToday = new Date();
+  startToday.setHours(0, 0, 0, 0);
+  const codeDays = Math.max(1, Math.ceil((parsed.expiresAt - startToday.getTime()) / (24 * 60 * 60 * 1000)));
+  const base = Math.max(now, currentExpiry);
+  const expiresAtDate = new Date(base + codeDays * 24 * 60 * 60 * 1000);
+  expiresAtDate.setHours(23, 59, 59, 999);
+  const expiresAt = expiresAtDate.getTime();
+
+  // 若叠加后仍不晚于当前到期，视为无效续费，不消耗指纹
+  if (currentExpiry > 0 && expiresAt <= currentExpiry) {
+    return { ok: false, error: '该激活码无法延长当前 Pro 有效期（剩余天数不足）' };
+  }
 
   const record = {
     plan: 'pro',
     expiresAt,
     activatedAt: Date.now(),
-    codeFingerprint: fp
+    codeFingerprint: fp,
+    lastRedeemDays: codeDays
   };
 
   used.push(fp);
@@ -193,7 +304,13 @@ function buildLicenseUpgradeModalHtml() {
       <div class="license-modal-card">
         <button type="button" class="license-modal-x" data-license-close="1" aria-label="关闭">×</button>
         <h2 id="license-modal-title">升级 Pro · ${LICENSE_PRICE_LABEL}</h2>
-        <p class="license-modal-lead">Free 可完整使用计划 / 门禁 / 落账。Pro 解除价格监控 3 只上限，并预留后续高级复盘能力。</p>
+        <p class="license-modal-lead">把纪律执行器调成你的规则，并看清 30/90 日行为曲线。监控不限只是附赠。</p>
+        <ul class="license-value-list">
+          <li><strong>自定义规则模板</strong>：冷静秒数、仓位/行业上限、情绪阈值等</li>
+          <li><strong>长周期复盘</strong>：30/90 日趋势、强制突破标红、复制周报</li>
+          <li><strong>复盘助手</strong>：不限次 + 多模型对比（Free 每月 ${LICENSE_FREE_AI_MONTHLY_LIMIT} 次、仅 1 模型）</li>
+          <li><strong>价格监控不限</strong>（次要）</li>
+        </ul>
         <ol class="license-steps">
           <li>用微信或支付宝扫码支付 <strong>${LICENSE_PRICE_LABEL}</strong>（约合人民币按当日汇率）</li>
           <li>支付备注填写你的昵称或邮箱，并保留截图</li>
@@ -217,7 +334,7 @@ function buildLicenseUpgradeModalHtml() {
           </div>
           <p id="license-redeem-hint" class="license-redeem-hint"></p>
         </div>
-        <p class="license-modal-note">手动发码阶段：确认收款后由作者发送激活码。激活码绑定到期日，可在到期前续费叠加。</p>
+        <p class="license-modal-note">手动发码阶段：确认收款后由作者发送激活码。续费按码内剩余天数叠加到当前有效期。</p>
       </div>
     </div>
   `;
@@ -257,6 +374,7 @@ async function openLicenseUpgradeModal() {
       hint.className = 'license-redeem-hint ok';
       if (typeof refreshLicenseUi === 'function') refreshLicenseUi();
       if (typeof updateMonitoredStocksList === 'function') updateMonitoredStocksList();
+      if (typeof refreshDisciplineUI === 'function') refreshDisciplineUI();
       setTimeout(closeLicenseUpgradeModal, 1200);
     } catch (err) {
       console.error(err);
@@ -281,6 +399,7 @@ async function refreshLicenseUi() {
   const status = await getLicenseStatus();
   const badge = document.getElementById('license-badge');
   const quota = document.getElementById('license-monitor-quota');
+  const aiQuota = document.getElementById('license-ai-quota');
   if (badge) {
     if (status.isPro) {
       badge.textContent = `Pro · 至 ${formatLicenseDate(status.expiresAt)}`;
@@ -295,11 +414,11 @@ async function refreshLicenseUi() {
       const n = (data.monitoredStocks || []).length;
       const addBtn = document.getElementById('add-stock');
       if (status.isPro) {
-        quota.textContent = `监控 ${n} 只（Pro 不限）`;
+        quota.textContent = `监控 ${n} 只（不限）`;
         quota.classList.remove('quota-full');
         if (addBtn) addBtn.disabled = false;
       } else {
-        quota.textContent = `监控 ${n}/${LICENSE_FREE_MONITOR_LIMIT}（Free）`;
+        quota.textContent = `监控 ${n}/${LICENSE_FREE_MONITOR_LIMIT}`;
         if (n >= LICENSE_FREE_MONITOR_LIMIT) {
           quota.classList.add('quota-full');
           if (addBtn) addBtn.disabled = true;
@@ -310,6 +429,23 @@ async function refreshLicenseUi() {
       }
     });
   }
+  if (aiQuota) {
+    const ai = await getAiUsageStatus();
+    if (ai.isPro) {
+      aiQuota.textContent = '助手不限次';
+      aiQuota.classList.remove('quota-full');
+    } else {
+      aiQuota.textContent = `助手 ${ai.remaining}/${ai.limit}`;
+      if (ai.remaining <= 0) aiQuota.classList.add('quota-full');
+      else aiQuota.classList.remove('quota-full');
+    }
+  }
+  if (typeof window.applyDisciplineLicenseGates === 'function') {
+    window.applyDisciplineLicenseGates(status);
+  }
+  if (typeof window.applyAiLicenseGates === 'function') {
+    window.applyAiLicenseGates(status);
+  }
 }
 
 function initLicenseUi() {
@@ -318,6 +454,7 @@ function initLicenseUi() {
   host.innerHTML = `
     <span id="license-badge" class="license-badge free">…</span>
     <span id="license-monitor-quota" class="license-quota"></span>
+    <span id="license-ai-quota" class="license-quota"></span>
     <button type="button" id="license-upgrade-btn" class="license-upgrade-btn">升级 Pro · ${LICENSE_PRICE_LABEL}</button>
   `;
   document.getElementById('license-upgrade-btn').addEventListener('click', () => {
@@ -328,12 +465,18 @@ function initLicenseUi() {
 
 if (typeof window !== 'undefined') {
   window.LICENSE_FREE_MONITOR_LIMIT = LICENSE_FREE_MONITOR_LIMIT;
+  window.LICENSE_FREE_AI_MONTHLY_LIMIT = LICENSE_FREE_AI_MONTHLY_LIMIT;
   window.LICENSE_PRICE_LABEL = LICENSE_PRICE_LABEL;
+  window.LICENSE_PRO_RULE_KEYS = LICENSE_PRO_RULE_KEYS;
   window.getLicenseStatus = getLicenseStatus;
+  window.getLicenseFeatures = getLicenseFeatures;
   window.isProLicense = isProLicense;
   window.canAddMonitoredStock = canAddMonitoredStock;
+  window.getAiUsageStatus = getAiUsageStatus;
+  window.consumeAiUsage = consumeAiUsage;
+  window.canUseAiMultiModel = canUseAiMultiModel;
   window.redeemLicenseCode = redeemLicenseCode;
-  window.generateLicenseCode = generateLicenseCode;
+  // generateLicenseCode 仅供 tools/gen-license.js，不暴露到页面，降低本地造码风险
   window.openLicenseUpgradeModal = openLicenseUpgradeModal;
   window.refreshLicenseUi = refreshLicenseUi;
   window.initLicenseUi = initLicenseUi;

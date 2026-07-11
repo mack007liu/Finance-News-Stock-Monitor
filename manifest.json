@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
   "name": "美股纪律执行器",
-  "version": "1.2",
-  "description": "美股交易纪律执行器：计划、预检门禁、落账与复盘。Free 监控 3 只 / Pro $7.9/月",
+  "version": "1.4",
+  "description": "美股纪律执行器：Free 计划门禁落账；Pro 自定义规则、长周期复盘与助手不限次（$7.9/月）",
   "permissions": [
     "storage",
     "alarms",

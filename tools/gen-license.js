@@ -5,10 +5,12 @@
  *   node tools/gen-license.js           # 默认 30 天
  *   node tools/gen-license.js 30
  *   node tools/gen-license.js 90
+ *   node tools/gen-license.js 365     # 年付约 365 天
  *   node tools/gen-license.js 30 3
  *
  * 续费：用户激活时按码内剩余天数叠加到当前 Pro 到期。
  * 校验位为 SHA256 前 8 位（兼容扩展内旧 4 位码）。
+ * 定价参考：月付 $7.9 / 年付 $79（约省 2 个月）。
  */
 
 const crypto = require('crypto');

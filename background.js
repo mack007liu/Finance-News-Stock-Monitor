@@ -142,6 +142,217 @@ async function fetchQuoteInSw(symbol) {
   }
 }
 
+function stripHtmlLite(s) {
+  return String(s || '')
+    .replace(/<\/?em>/gi, '')
+    .replace(/<[^>]+>/g, '')
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&')
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function parseRssItemTitles(xml, limit) {
+  const max = Math.max(1, Number(limit) || 8);
+  const items = [];
+  const re = /<item[\s\S]*?<\/item>/gi;
+  const blocks = String(xml || '').match(re) || [];
+  for (const block of blocks) {
+    if (items.length >= max) break;
+    const titleM = block.match(/<title><!\[CDATA\[([\s\S]*?)\]\]><\/title>|<title>([\s\S]*?)<\/title>/i);
+    const linkM = block.match(/<link>([\s\S]*?)<\/link>/i);
+    const pubM = block.match(/<pubDate>([\s\S]*?)<\/pubDate>/i);
+    const title = stripHtmlLite((titleM && (titleM[1] || titleM[2])) || '');
+    if (!title) continue;
+    items.push({
+      title,
+      link: stripHtmlLite((linkM && linkM[1]) || ''),
+      published: stripHtmlLite((pubM && pubM[1]) || ''),
+      source: 'rss'
+    });
+  }
+  return items;
+}
+
+async function fetchEastmoneyNews(keyword, limit) {
+  const max = Math.max(1, Math.min(12, Number(limit) || 8));
+  const param = {
+    uid: '',
+    keyword: String(keyword || '').trim(),
+    type: ['cmsArticleWebOld'],
+    client: 'web',
+    clientType: 'web',
+    clientVersion: 'curr',
+    param: {
+      cmsArticleWebOld: {
+        searchScope: 'default',
+        sort: 'default',
+        pageIndex: 1,
+        pageSize: max
+      }
+    }
+  };
+  if (!param.keyword) return [];
+  const url = `https://search-api-web.eastmoney.com/search/jsonp?cb=jQuery&param=${encodeURIComponent(JSON.stringify(param))}`;
+  const text = await (await fetch(url, { credentials: 'omit', cache: 'no-store' })).text();
+  const m = text.match(/jQuery\(([\s\S]*)\)\s*$/);
+  const json = JSON.parse(m ? m[1] : text);
+  const rows = (json && json.result && json.result.cmsArticleWebOld) || [];
+  return rows.slice(0, max).map((row) => ({
+    title: stripHtmlLite(row.title),
+    summary: stripHtmlLite(row.content).slice(0, 180),
+    published: stripHtmlLite(row.date),
+    media: stripHtmlLite(row.mediaName),
+    link: stripHtmlLite(row.url),
+    source: 'eastmoney'
+  })).filter((x) => x.title);
+}
+
+async function fetchYahooSearchNews(query, limit) {
+  const max = Math.max(1, Math.min(12, Number(limit) || 8));
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const path = `/v1/finance/search?q=${encodeURIComponent(q)}&lang=en-US&region=US&quotesCount=1&newsCount=${max}`;
+  const urls = [
+    `https://query1.finance.yahoo.com${path}`,
+    `https://query2.finance.yahoo.com${path}`,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(`https://query1.finance.yahoo.com${path}`)}`
+  ];
+  for (const url of urls) {
+    try {
+      const data = await fetchJsonQuiet(url);
+      const news = (data && data.news) || [];
+      if (!news.length) continue;
+      return news.slice(0, max).map((n) => ({
+        title: stripHtmlLite(n.title),
+        summary: stripHtmlLite(n.summary || n.publisher || '').slice(0, 180),
+        published: n.providerPublishTime
+          ? new Date(Number(n.providerPublishTime) * 1000).toISOString().slice(0, 16).replace('T', ' ')
+          : '',
+        media: stripHtmlLite(n.publisher),
+        link: stripHtmlLite(n.link),
+        source: 'yahoo'
+      })).filter((x) => x.title);
+    } catch (e) {
+      // try next
+    }
+  }
+  return [];
+}
+
+async function fetchYahooHeadlineRss(symbol, limit) {
+  const sym = toYahooSymbol(symbol);
+  if (!sym) return [];
+  const feed = `https://feeds.finance.yahoo.com/rss/2.0/headline?s=${encodeURIComponent(sym)}&region=US&lang=en-US`;
+  const urls = [
+    feed,
+    `https://api.allorigins.win/raw?url=${encodeURIComponent(feed)}`
+  ];
+  for (const url of urls) {
+    try {
+      const resp = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+      if (!resp.ok) continue;
+      const xml = await resp.text();
+      const items = parseRssItemTitles(xml, limit).map((x) => Object.assign({}, x, { source: 'yahoo-rss' }));
+      if (items.length) return items;
+    } catch (e) {
+      // try next
+    }
+  }
+  return [];
+}
+
+/**
+ * 公开市场上下文：近价 + 新闻标题（东方财富优先，Yahoo 兜底）
+ * @param {{ symbols?: string[], query?: string }} opts
+ */
+async function fetchMarketContextInSw(opts) {
+  const o = opts || {};
+  const symbols = (Array.isArray(o.symbols) ? o.symbols : [])
+    .map((s) => String(s || '').trim().toUpperCase())
+    .filter((s) => /^[A-Z][A-Z0-9.^]{0,11}$/.test(s))
+    .slice(0, 3);
+  const query = String(o.query || symbols[0] || '').trim().slice(0, 80);
+  const quotes = [];
+  for (const sym of symbols) {
+    try {
+      const q = await fetchQuoteInSw(sym);
+      if (q && q.price != null) {
+        quotes.push({
+          symbol: sym,
+          price: q.price,
+          previousClose: q.previousClose,
+          dayChangePct: q.dayChangePct == null ? null : Number(Number(q.dayChangePct).toFixed(2))
+        });
+      }
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  const news = [];
+  const seen = new Set();
+  const pushAll = (arr) => {
+    (arr || []).forEach((item) => {
+      const key = String(item.title || '').toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      news.push(item);
+    });
+  };
+
+  const searchKeys = [];
+  if (query) searchKeys.push(query);
+  symbols.forEach((s) => {
+    searchKeys.push(s);
+    searchKeys.push(`${s} 下跌`);
+    if (/^(VOO|SPY|IVV|QQQ|VTI)$/.test(s)) {
+      searchKeys.push('标普500', '美股 下跌', '美股行情');
+    }
+  });
+  if (!searchKeys.length && query) searchKeys.push(query);
+
+  for (const key of searchKeys.slice(0, 4)) {
+    if (news.length >= 10) break;
+    try {
+      pushAll(await fetchEastmoneyNews(key, 6));
+    } catch (e) {
+      // ignore
+    }
+  }
+  if (news.length < 4 && symbols[0]) {
+    try {
+      pushAll(await fetchYahooSearchNews(symbols[0], 8));
+    } catch (e) {
+      // ignore
+    }
+    try {
+      pushAll(await fetchYahooHeadlineRss(symbols[0], 8));
+    } catch (e) {
+      // ignore
+    }
+  }
+  if (news.length < 3 && query && query !== symbols[0]) {
+    try {
+      pushAll(await fetchYahooSearchNews(query, 6));
+    } catch (e) {
+      // ignore
+    }
+  }
+
+  return {
+    ok: true,
+    fetchedAt: new Date().toISOString(),
+    symbols,
+    query,
+    quotes,
+    news: news.slice(0, 10)
+  };
+}
+
 async function fetchPriceInSw(symbol) {
   const q = await fetchQuoteInSw(symbol);
   return q && q.price ? q.price : null;
@@ -169,22 +380,27 @@ function buildPriceMonitorAlert(stock, kind, pct, threshold) {
   let ruleId = '';
   let message = '';
 
+  let decisionFork = null;
   if (kind === 'dayUp') {
     ruleId = 'dailyMoveUp';
     title = `${sym} 当日波动触及上涨阈值`;
-    message = `${sym} 相对昨收约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。请复盘是否减仓/止盈，勿情绪化加仓。`;
+    message = `${sym} 相对昨收约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。请复盘是否按计划减仓/止盈，勿情绪化追涨加仓。`;
+    decisionFork = 'takeProfit_or_holdPlan';
   } else if (kind === 'dayDn') {
     ruleId = 'dailyMoveDown';
     title = `${sym} 当日波动触及下跌阈值`;
-    message = `${sym} 相对昨收约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。请复盘是否止损/减仓或按计划持有，勿报复性交易。`;
+    message = `${sym} 相对昨收约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。请对照计划二选一复盘：①「越跌越买/定投加仓」且未破门禁；②止损/减仓离场并到执行页落账。勿报复性交易。`;
+    decisionFork = 'dipBuy_or_stopExit';
   } else if (kind === 'costUp') {
     ruleId = 'priceUpperBreach';
     title = `${sym} 相对成本触及上涨阈值`;
-    message = `${sym} 相对成本约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。建议复盘是否调整持仓或落账止盈。`;
+    message = `${sym} 相对成本约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。建议复盘：按计划止盈落账，或继续持有但确认仓位上限。`;
+    decisionFork = 'takeProfit_or_holdPlan';
   } else {
     ruleId = 'priceLowerBreach';
     title = `${sym} 相对成本触及下跌阈值`;
-    message = `${sym} 相对成本约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。建议复盘是否调整持仓或落账止损。`;
+    message = `${sym} 相对成本约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。关键分叉：①计划内「越跌越买」且情绪/仓位仍合规；②触及止损参考 → 减仓离场并落账。不要口头决定。`;
+    decisionFork = 'dipBuy_or_stopExit';
   }
 
   return {
@@ -210,7 +426,8 @@ function buildPriceMonitorAlert(stock, kind, pct, threshold) {
     aiSuggest: true,
     isDaily,
     isCost,
-    direction: isUp ? 'up' : 'down'
+    direction: isUp ? 'up' : 'down',
+    decisionFork
   };
 }
 
@@ -265,8 +482,48 @@ async function refreshMonitoredPricesInBackground() {
 
 async function checkThresholdsInBackground() {
   const list = await getMonitoredListForBackground();
-  const alertState = (await storageGet(['bgAlertSent'], 'local')).bgAlertSent || {};
-  const COOLDOWN = 6 * 60 * 60 * 1000;
+  const rawState = (await storageGet(['bgAlertSent'], 'local')).bgAlertSent || {};
+  const alertState = Object.assign({}, rawState);
+
+  function calendarDayKey(ts) {
+    const d = new Date(ts || Date.now());
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  function readMeta(key) {
+    const v = alertState[key];
+    if (v == null) return { t: 0, inBreach: false, dayKey: '' };
+    if (typeof v === 'number') return { t: v, inBreach: true, dayKey: calendarDayKey(v) };
+    return {
+      t: Number(v.t) || 0,
+      inBreach: !!v.inBreach,
+      dayKey: String(v.dayKey || '')
+    };
+  }
+
+  function writeMeta(key, patch) {
+    const prev = readMeta(key);
+    alertState[key] = {
+      t: patch.t != null ? patch.t : prev.t,
+      inBreach: patch.inBreach != null ? patch.inBreach : prev.inBreach,
+      dayKey: patch.dayKey != null ? patch.dayKey : prev.dayKey
+    };
+  }
+
+  /** 常见大盘/行业 ETF：未显式设置时默认按长期核心仓处理 */
+  const CORE_ETF = {
+    SPY: 1, VOO: 1, IVV: 1, VTI: 1, QQQ: 1, DIA: 1, IWM: 1,
+    VEA: 1, VWO: 1, VXUS: 1, EFA: 1, EEM: 1,
+    AGG: 1, BND: 1, TLT: 1, IEF: 1,
+    XLK: 1, XLV: 1, XLF: 1, XLE: 1, XLI: 1, XLY: 1, XLP: 1, XLU: 1, XLB: 1, XLRE: 1, XLC: 1,
+    SCHD: 1, VIG: 1, VYM: 1, VT: 1
+  };
+
+  function resolveHoldMode(stock) {
+    if (stock.holdMode === 'core' || stock.holdMode === 'active') return stock.holdMode;
+    const s = String(stock.symbol || '').trim().toUpperCase();
+    return CORE_ETF[s] ? 'core' : 'active';
+  }
 
   for (const stock of list) {
     const sym = String(stock.symbol || '').trim().toUpperCase();
@@ -275,8 +532,10 @@ async function checkThresholdsInBackground() {
     const upper = Number(stock.upperThreshold);
     const lower = Number(stock.lowerThreshold);
     if (!(price > 0) || !(upper > 0) || !(lower > 0)) continue;
+    const holdMode = resolveHoldMode(stock);
+    const today = calendarDayKey();
 
-    // 1) 当日波动（相对昨收）— 优先
+    // 1) 当日波动（相对昨收）— 自然日最多提醒一次（涨/跌方向分开）
     let dayPct = stock.dayChangePct != null ? Number(stock.dayChangePct) : null;
     if ((dayPct == null || isNaN(dayPct)) && Number(stock.previousClose) > 0) {
       dayPct = ((price - Number(stock.previousClose)) / Number(stock.previousClose)) * 100;
@@ -284,35 +543,52 @@ async function checkThresholdsInBackground() {
     if (dayPct != null && !isNaN(dayPct)) {
       if (dayPct >= upper) {
         const key = `${sym}|dayUp|${upper}`;
-        if (!alertState[key] || Date.now() - alertState[key] > COOLDOWN) {
+        const meta = readMeta(key);
+        if (meta.dayKey !== today) {
           await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'dayUp', dayPct, upper));
-          alertState[key] = Date.now();
+          writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
         }
       } else if (dayPct <= -lower) {
         const key = `${sym}|dayDn|${lower}`;
-        if (!alertState[key] || Date.now() - alertState[key] > COOLDOWN) {
+        const meta = readMeta(key);
+        if (meta.dayKey !== today) {
           await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'dayDn', dayPct, lower));
-          alertState[key] = Date.now();
+          writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
         }
       }
     }
 
     // 2) 相对成本盈亏
-    if (cost > 0) {
-      const pnl = ((price - cost) / cost) * 100;
-      if (pnl >= upper) {
-        const key = `${sym}|costUp|${upper}`;
-        if (!alertState[key] || Date.now() - alertState[key] > COOLDOWN) {
-          await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'costUp', pnl, upper));
-          alertState[key] = Date.now();
-        }
-      } else if (pnl <= -lower) {
-        const key = `${sym}|costDn|${lower}`;
-        if (!alertState[key] || Date.now() - alertState[key] > COOLDOWN) {
-          await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'costDn', pnl, lower));
-          alertState[key] = Date.now();
-        }
+    // 长期/定投核心仓：成本浮盈/浮亏会长期成立，重复提醒无纪律价值 → 跳过
+    // 主动盯仓：仅「穿越进入阈值」时提醒一次，停留在阈值内不再刷
+    if (holdMode === 'core') continue;
+    if (!(cost > 0)) continue;
+
+    const pnl = ((price - cost) / cost) * 100;
+    if (pnl >= upper) {
+      const key = `${sym}|costUp|${upper}`;
+      const meta = readMeta(key);
+      if (!meta.inBreach) {
+        await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'costUp', pnl, upper));
+        writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
       }
+    } else {
+      const key = `${sym}|costUp|${upper}`;
+      const meta = readMeta(key);
+      if (meta.inBreach) writeMeta(key, { inBreach: false });
+    }
+
+    if (pnl <= -lower) {
+      const key = `${sym}|costDn|${lower}`;
+      const meta = readMeta(key);
+      if (!meta.inBreach) {
+        await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'costDn', pnl, lower));
+        writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
+      }
+    } else {
+      const key = `${sym}|costDn|${lower}`;
+      const meta = readMeta(key);
+      if (meta.inBreach) writeMeta(key, { inBreach: false });
     }
   }
   await storageSet({ bgAlertSent: alertState }, 'local');
@@ -345,6 +621,19 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
   }
   if (request && request.type === 'fetchStockPrice' && request.symbol) {
     fetchPriceInSw(request.symbol).then((price) => sendResponse({ ok: price != null, price }));
+    return true;
+  }
+  if (request && request.type === 'fetchMarketContext') {
+    fetchMarketContextInSw({
+      symbols: request.symbols,
+      query: request.query
+    }).then((ctx) => sendResponse(ctx || { ok: false, quotes: [], news: [] }))
+      .catch((err) => sendResponse({
+        ok: false,
+        error: err && err.message ? err.message : String(err),
+        quotes: [],
+        news: []
+      }));
     return true;
   }
   return false;

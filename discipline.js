@@ -7,7 +7,8 @@ const DISCIPLINE_STORAGE_KEYS = {
   rules: 'disciplineRules',
   alerts: 'disciplineAlerts',
   sectorMap: 'disciplineSectorMap',
-  plans: 'disciplinePlans'
+  plans: 'disciplinePlans',
+  monthlyRollups: 'disciplineMonthlyRollups'
 };
 
 function isDisciplinePlanOpen(plan) {
@@ -15,6 +16,11 @@ function isDisciplinePlanOpen(plan) {
 }
 
 const DISCIPLINE_TRADE_RETENTION_MS = 90 * 24 * 60 * 60 * 1000; // 保留最近 90 天明细
+const DISCIPLINE_LEDGER_VERSION = 1;
+const DISCIPLINE_ROLLUP_KEEP_MONTHS = 24;
+
+/** @type {number} 复盘区间记忆（刷新 UI 时保留） */
+let _disciplineReviewDays = 7;
 
 /** @type {object|null} 内置行业映射，启动时加载 */
 let disciplineBuiltinSectorMap = null;
@@ -48,7 +54,8 @@ async function loadDisciplineState() {
     DISCIPLINE_STORAGE_KEYS.rules,
     DISCIPLINE_STORAGE_KEYS.alerts,
     DISCIPLINE_STORAGE_KEYS.sectorMap,
-    DISCIPLINE_STORAGE_KEYS.plans
+    DISCIPLINE_STORAGE_KEYS.plans,
+    DISCIPLINE_STORAGE_KEYS.monthlyRollups
   ]);
   const builtin = await loadDisciplineBuiltinSectorMap();
   const storedRules = data[DISCIPLINE_STORAGE_KEYS.rules];
@@ -61,7 +68,8 @@ async function loadDisciplineState() {
     alerts: data[DISCIPLINE_STORAGE_KEYS.alerts] || [],
     userSectorMap: data[DISCIPLINE_STORAGE_KEYS.sectorMap] || {},
     builtinSectorMap: builtin,
-    plans: data[DISCIPLINE_STORAGE_KEYS.plans] || []
+    plans: data[DISCIPLINE_STORAGE_KEYS.plans] || [],
+    monthlyRollups: data[DISCIPLINE_STORAGE_KEYS.monthlyRollups] || {}
   };
 }
 
@@ -81,6 +89,135 @@ async function getEffectiveDisciplineRules(storedRules) {
   return locked;
 }
 
+
+function disciplineMonthKey(ts) {
+  const d = new Date(Number(ts) || Date.now());
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function emptyMonthRollup(monthKey) {
+  return {
+    monthKey,
+    trades: 0,
+    critical: 0,
+    warning: 0,
+    forced: 0,
+    highEmotion: 0,
+    priceHits: 0,
+    alertsSealed: false,
+    updatedAt: Date.now()
+  };
+}
+
+function summarizeTradesForMonth(monthKey, trades) {
+  const roll = { trades: 0, forced: 0, highEmotion: 0 };
+  (trades || []).forEach((t) => {
+    if (!t || disciplineMonthKey(t.timestamp) !== monthKey) return;
+    roll.trades += 1;
+    if (t.forcedOverride) roll.forced += 1;
+    if (Number(t.emotion) >= 4) roll.highEmotion += 1;
+  });
+  return roll;
+}
+
+function summarizeAlertsForMonth(monthKey, alerts) {
+  const roll = { critical: 0, warning: 0, priceHits: 0 };
+  (alerts || []).forEach((a) => {
+    if (!a || a.ruleId === 'ok' || disciplineMonthKey(a.timestamp) !== monthKey) return;
+    if (a.level === 'critical') roll.critical += 1;
+    if (a.level === 'warning') roll.warning += 1;
+    if (a.source === 'priceMonitor' || String(a.ruleId || '').startsWith('dailyMove') || String(a.ruleId || '').startsWith('price')) {
+      roll.priceHits += 1;
+    }
+  });
+  return roll;
+}
+
+function summarizeMonthFromItems(monthKey, trades, alerts) {
+  const tradePart = summarizeTradesForMonth(monthKey, trades);
+  const alertPart = summarizeAlertsForMonth(monthKey, alerts);
+  return {
+    monthKey,
+    trades: tradePart.trades,
+    forced: tradePart.forced,
+    highEmotion: tradePart.highEmotion,
+    critical: alertPart.critical,
+    warning: alertPart.warning,
+    priceHits: alertPart.priceHits,
+    alertsSealed: false,
+    updatedAt: Date.now()
+  };
+}
+
+function pruneRollupMap(map) {
+  const keys = Object.keys(map || {}).sort();
+  if (keys.length <= DISCIPLINE_ROLLUP_KEEP_MONTHS) return Object.assign({}, map || {});
+  const keep = keys.slice(-DISCIPLINE_ROLLUP_KEEP_MONTHS);
+  const next = {};
+  keep.forEach((k) => { next[k] = map[k]; });
+  return next;
+}
+
+/**
+ * 明细超 90 天时折叠进月度 rollup。
+ * - 成交类指标：只累加本批被删 trades（每笔只折叠一次）
+ * - 告警类指标：该月完全离开保留窗后密封一次，避免重复累加 alerts
+ */
+async function pruneDisciplineTradesWithRollups(trades, alerts) {
+  const cutoff = Date.now() - DISCIPLINE_TRADE_RETENTION_MS;
+  const keep = [];
+  const drop = [];
+  (trades || []).forEach((t) => {
+    if (t && Number(t.timestamp) >= cutoff) keep.push(t);
+    else if (t) drop.push(t);
+  });
+
+  const data = await disciplineStorageGet([DISCIPLINE_STORAGE_KEYS.monthlyRollups]);
+  let rollups = Object.assign({}, data[DISCIPLINE_STORAGE_KEYS.monthlyRollups] || {});
+  const keepMonthKeys = {};
+  keep.forEach((t) => {
+    keepMonthKeys[disciplineMonthKey(t.timestamp)] = true;
+  });
+
+  if (drop.length) {
+    const byMonth = {};
+    drop.forEach((t) => {
+      const mk = disciplineMonthKey(t.timestamp);
+      if (!byMonth[mk]) byMonth[mk] = [];
+      byMonth[mk].push(t);
+    });
+    Object.keys(byMonth).forEach((mk) => {
+      const tradePart = summarizeTradesForMonth(mk, byMonth[mk]);
+      const prev = rollups[mk] || emptyMonthRollup(mk);
+      const next = {
+        monthKey: mk,
+        trades: (prev.trades || 0) + tradePart.trades,
+        forced: (prev.forced || 0) + tradePart.forced,
+        highEmotion: (prev.highEmotion || 0) + tradePart.highEmotion,
+        critical: prev.critical || 0,
+        warning: prev.warning || 0,
+        priceHits: prev.priceHits || 0,
+        alertsSealed: !!prev.alertsSealed,
+        updatedAt: Date.now()
+      };
+      // 该月已无保留窗内明细 → 告警数密封一次（不重复累加）
+      if (!keepMonthKeys[mk] && !next.alertsSealed) {
+        const alertPart = summarizeAlertsForMonth(mk, alerts);
+        next.critical = alertPart.critical;
+        next.warning = alertPart.warning;
+        next.priceHits = alertPart.priceHits;
+        next.alertsSealed = true;
+      }
+      rollups[mk] = next;
+    });
+  }
+
+  const currentKey = disciplineMonthKey(Date.now());
+  rollups[currentKey] = summarizeMonthFromItems(currentKey, keep, alerts);
+  rollups = pruneRollupMap(rollups);
+  await disciplineStorageSet({ [DISCIPLINE_STORAGE_KEYS.monthlyRollups]: rollups });
+  return { trades: keep, monthlyRollups: rollups };
+}
 
 function pruneDisciplineTrades(trades) {
   const cutoff = Date.now() - DISCIPLINE_TRADE_RETENTION_MS;
@@ -170,7 +307,6 @@ async function commitDisciplineTrade(formTrade, options) {
     .sort(function (a, b) { return b.createdAt - a.createdAt; })[0];
   if (openPlan) trade.planId = openPlan.id;
 
-  const trades = pruneDisciplineTrades(state.trades.concat([trade]));
   const alertRecords = window.DisciplineEngine.buildAlertRecords(result.alerts, trade);
   if (opts.forceOverride) {
     alertRecords.unshift({
@@ -188,6 +324,9 @@ async function commitDisciplineTrade(formTrade, options) {
   }
   const alerts = alertRecords.concat(state.alerts).slice(0, 200);
 
+  const pruned = await pruneDisciplineTradesWithRollups(state.trades.concat([trade]), alerts);
+  const trades = pruned.trades;
+
   let plans = state.plans || [];
   // 计划仅手动关闭；落账不自动关闭，刷新后仍保留为有效计划
   if (openPlan) {
@@ -203,6 +342,7 @@ async function commitDisciplineTrade(formTrade, options) {
   payload[DISCIPLINE_STORAGE_KEYS.positions] = result.nextPositions;
   payload[DISCIPLINE_STORAGE_KEYS.alerts] = alerts;
   payload[DISCIPLINE_STORAGE_KEYS.plans] = plans;
+  payload[DISCIPLINE_STORAGE_KEYS.monthlyRollups] = pruned.monthlyRollups;
   await disciplineStorageSet(payload);
 
   // 落账后自动加入 Stock Monitor（已存在则按买入价刷新成本）
@@ -272,12 +412,113 @@ async function saveDisciplinePlan(plan) {
 
 async function closeDisciplinePlan(planId) {
   const state = await loadDisciplineState();
+  const plan = (state.plans || []).find((p) => p && p.id === planId);
+  if (!plan) return { ok: false, error: 'not_found' };
+
+  const sym = String(plan.symbol || '').trim().toUpperCase();
+  const pos = state.positions && state.positions[sym];
+  const stillHolding = !!(pos && Number(pos.positionPct) > 0);
+
+  let newsNote = '';
+  if (stillHolding) {
+    const ok = confirm(
+      `${sym} 仍有模拟持仓约 ${Number(pos.positionPct).toFixed(1)}%。\n\n关闭计划后将写入「再评估」告警：请先再评估或重建计划，再考虑调仓。\n\n确定关闭？`
+    );
+    if (!ok) return { ok: false, error: 'cancelled' };
+    const raw = window.prompt('可选：简述关闭原因或粘贴影响股价的消息摘要（将写入告警，可供 AI 再评估）', '');
+    if (raw == null) return { ok: false, error: 'cancelled' };
+    newsNote = String(raw).trim().slice(0, 500);
+  }
+
   const plans = (state.plans || []).map(function (p) {
-    return p.id === planId ? Object.assign({}, p, { status: 'closed', closedAt: Date.now() }) : p;
+    if (p.id !== planId) return p;
+    return Object.assign({}, p, {
+      status: 'closed',
+      closedAt: Date.now(),
+      closedReason: stillHolding ? 'closed_with_position' : 'manual'
+    });
   });
+
   const payload = {};
   payload[DISCIPLINE_STORAGE_KEYS.plans] = plans;
+
+  if (stillHolding) {
+    const alert = buildPositionReevalAlert({
+      symbol: sym,
+      positionPct: Number(pos.positionPct),
+      reason: 'planClosed',
+      newsNote,
+      avgCost: pos.avgCost
+    });
+    payload[DISCIPLINE_STORAGE_KEYS.alerts] = [alert].concat(state.alerts || []).slice(0, 200);
+  }
+
   await disciplineStorageSet(payload);
+  return { ok: true, stillHolding, symbol: sym };
+}
+
+function buildPositionReevalAlert(opts) {
+  const o = opts || {};
+  const sym = String(o.symbol || '').trim().toUpperCase() || '该标的';
+  const pct = Number(o.positionPct);
+  const pctText = Number.isFinite(pct) ? `${pct.toFixed(1)}%` : '';
+  const reason = o.reason === 'planClosed' ? 'planClosed' : 'manual';
+  const newsNote = String(o.newsNote || '').trim().slice(0, 500);
+  let title = `${sym} 需再评估持仓`;
+  let message = '';
+  if (reason === 'planClosed') {
+    message = `计划已关闭，但仍持有模拟仓位${pctText ? '约 ' + pctText : ''}。请先再评估纪律条件或重建计划，再决定是否调仓落账；不要因口头决定直接下单。`;
+  } else {
+    message = `你标记 ${sym} 需再评估${pctText ? '（当前约 ' + pctText + '）' : ''}。请结合消息与计划复盘后再动作。`;
+  }
+  if (newsNote) {
+    message += ` 备注/消息：${newsNote}`;
+  }
+  return {
+    id: 'da_reeval_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8),
+    level: 'warning',
+    title,
+    message,
+    ruleId: 'positionReeval',
+    priority: 6,
+    symbol: sym,
+    tradeId: null,
+    timestamp: Date.now(),
+    read: false,
+    source: 'positionReeval',
+    reason,
+    newsNote: newsNote || '',
+    positionPct: Number.isFinite(pct) ? pct : null,
+    avgCost: o.avgCost != null ? Number(o.avgCost) : null,
+    reviewHint: true,
+    aiSuggest: true
+  };
+}
+
+async function markPositionForReevaluation(symbol) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  if (!sym) return { ok: false, error: 'empty' };
+  const state = await loadDisciplineState();
+  const pos = state.positions && state.positions[sym];
+  if (!pos || !(Number(pos.positionPct) > 0)) {
+    return { ok: false, error: 'not_found' };
+  }
+  const raw = window.prompt(
+    `标记 ${sym} 待再评估。\n可粘贴或简述影响股价的消息（可选，写入告警并可用于 AI）：`,
+    ''
+  );
+  if (raw == null) return { ok: false, error: 'cancelled' };
+  const newsNote = String(raw).trim().slice(0, 500);
+  const alert = buildPositionReevalAlert({
+    symbol: sym,
+    positionPct: Number(pos.positionPct),
+    reason: 'manual',
+    newsNote,
+    avgCost: pos.avgCost
+  });
+  const alerts = [alert].concat(state.alerts || []).slice(0, 200);
+  await disciplineStorageSet({ [DISCIPLINE_STORAGE_KEYS.alerts]: alerts });
+  return { ok: true, symbol: sym, alertId: alert.id };
 }
 
 async function saveDisciplineRules(partialRules) {
@@ -449,6 +690,7 @@ function buildDisciplineShellHtml() {
 
       <details class="discipline-fold" id="discipline-positions-fold">
         <summary>模拟持仓 <span id="discipline-positions-count" class="discipline-fold-count"></span></summary>
+        <p class="discipline-hint">关闭计划后若仍持仓会写入再评估告警；也可点「标记再评估」粘贴消息摘要，再到告警页用 AI 三问。</p>
         <ul id="discipline-positions-list"></ul>
       </details>
 
@@ -506,7 +748,7 @@ function buildDisciplineShellHtml() {
     </div>
 
     <div class="discipline-panel" data-panel="rules">
-      <p class="discipline-hint" id="discipline-rules-tier-hint">Free 使用系统固定规则模板；升级 Pro 可自定义冷静秒数、仓位/行业上限、情绪阈值等。</p>
+      <p class="discipline-hint" id="discipline-rules-tier-hint">Free 使用系统固定规则模板。Pro 主权益：自定义规则 + 长周期复盘（监控不限为附赠）。</p>
       <form id="discipline-rules-form">
         <h3>执行器门禁</h3>
         <div class="discipline-form-row">
@@ -521,6 +763,18 @@ function buildDisciplineShellHtml() {
           <div class="discipline-pro-banner" id="discipline-rules-pro-banner" hidden>
             <span>以下为 Pro 自定义规则模板</span>
             <button type="button" class="discipline-upgrade-mini" id="discipline-rules-upgrade">升级 Pro</button>
+          </div>
+          <div class="discipline-rule-presets" id="discipline-rule-presets">
+            <h3>规则模板生态</h3>
+            <p class="discipline-hint">内置三套起点模板；可导出你的模板与作者共创，优质规则可被收录进后续版本。</p>
+            <div class="discipline-preset-row" id="discipline-preset-buttons"></div>
+            <div class="discipline-preset-actions">
+              <button type="button" id="discipline-export-rules" class="discipline-range-btn">导出我的模板</button>
+              <label class="discipline-import-label">导入模板
+                <input type="file" id="discipline-import-rules" accept="application/json,.json" hidden>
+              </label>
+              <button type="button" id="discipline-cocreate-rules" class="discipline-range-btn">复制规则共创消息</button>
+            </div>
           </div>
           <div class="discipline-form-row">
             <label>强制提交冷静秒数
@@ -627,7 +881,10 @@ function renderDisciplinePositions(positions, userSectorMap, builtinSectorMap) {
         <div class="discipline-position-main">
           <strong>${sym}</strong> ${p.positionPct.toFixed(1)}% · ${disciplineEscapeHtml(sector)}${cost}
         </div>
-        <button type="button" class="discipline-position-remove" data-symbol="${sym}" title="移除持仓及关联数据">移除</button>
+        <div class="discipline-position-actions">
+          <button type="button" class="discipline-position-reeval" data-symbol="${sym}" title="标记需再评估（可粘贴消息）">标记再评估</button>
+          <button type="button" class="discipline-position-remove" data-symbol="${sym}" title="移除持仓及关联数据">移除</button>
+        </div>
       </li>`;
     })
     .join('');
@@ -758,35 +1015,87 @@ function alertLevelClass(level) {
 function renderAlertItemHtml(a) {
   const unread = a.read === false ? ' discipline-alert-unread' : '';
   const isPrice = a.source === 'priceMonitor' || String(a.ruleId || '').startsWith('price') || String(a.ruleId || '').startsWith('dailyMove');
-  const sym = disciplineEscapeHtml(a.symbol || '');
-  const actions = isPrice
-    ? `<div class="discipline-alert-actions">
+  const isReeval = a.source === 'positionReeval' || a.ruleId === 'positionReeval';
+  const isPass = a.ruleId === 'ok' || (a.level === 'info' && String(a.title || '').indexOf('纪律检查通过') >= 0);
+  const symRaw = String(a.symbol || '').trim().toUpperCase();
+  const sym = disciplineEscapeHtml(symRaw);
+  const alertIdAttr = disciplineEscapeHtml(a.id || '');
+  let actions = '';
+  let hint = '';
+  if (isPrice) {
+    hint = '<div class="discipline-alert-review-hint">提醒：先复盘纪律与计划，再决定是否调整持仓；不要因瞬时波动冲动下单。</div>';
+    actions = `<div class="discipline-alert-actions">
         <button type="button" class="discipline-alert-cta" data-alert-action="review" data-symbol="${sym}">去复盘</button>
         <button type="button" class="discipline-alert-cta" data-alert-action="trade" data-symbol="${sym}">考虑调仓落账</button>
-        <button type="button" class="discipline-alert-cta primary" data-alert-action="ai" data-symbol="${sym}" data-alert-id="${disciplineEscapeHtml(a.id || '')}">AI 建议</button>
-      </div>`
-    : '';
-  return `<li class="${alertLevelClass(a.level)}${unread}" data-alert-id="${disciplineEscapeHtml(a.id || '')}">
+        <button type="button" class="discipline-alert-cta primary" data-alert-action="ai" data-symbol="${sym}" data-alert-id="${alertIdAttr}">AI 建议</button>
+      </div>`;
+  } else if (isReeval) {
+    hint = '<div class="discipline-alert-review-hint">提醒：消息或计划变更后，先再评估再动作；可重建计划或调仓落账，不要口头决定。</div>';
+    actions = `<div class="discipline-alert-actions">
+        <button type="button" class="discipline-alert-cta" data-alert-action="review" data-symbol="${sym}">去复盘</button>
+        <button type="button" class="discipline-alert-cta" data-alert-action="plan" data-symbol="${sym}">重建计划</button>
+        <button type="button" class="discipline-alert-cta" data-alert-action="trade" data-symbol="${sym}">考虑调仓落账</button>
+        <button type="button" class="discipline-alert-cta primary" data-alert-action="ai-reeval" data-symbol="${sym}" data-alert-id="${alertIdAttr}">AI 再评估</button>
+      </div>`;
+  } else if (symRaw) {
+    // 未告警通过、以及其它带标的纪律告警：同样提供再评估入口
+    hint = isPass
+      ? '<div class="discipline-alert-review-hint">未触发门禁不等于无需思考。可用 AI 再评估一次持仓纪律。</div>'
+      : '<div class="discipline-alert-review-hint">提醒：先复盘纪律与计划，再决定是否调整持仓。</div>';
+    actions = `<div class="discipline-alert-actions">
+        <button type="button" class="discipline-alert-cta" data-alert-action="review" data-symbol="${sym}">去复盘</button>
+        <button type="button" class="discipline-alert-cta" data-alert-action="plan" data-symbol="${sym}">看/建计划</button>
+        <button type="button" class="discipline-alert-cta" data-alert-action="trade" data-symbol="${sym}">考虑调仓落账</button>
+        <button type="button" class="discipline-alert-cta primary" data-alert-action="ai-reeval" data-symbol="${sym}" data-alert-id="${alertIdAttr}">AI 再评估</button>
+      </div>`;
+  }
+  return `<li class="${alertLevelClass(a.level)}${unread}" data-alert-id="${alertIdAttr}">
     <strong>${disciplineEscapeHtml(a.title)}</strong>
     <span class="discipline-alert-level">${disciplineEscapeHtml(a.level)}</span>
     <div>${disciplineEscapeHtml(a.message)}</div>
-    ${isPrice ? '<div class="discipline-alert-review-hint">提醒：先复盘纪律与计划，再决定是否调整持仓；不要因瞬时波动冲动下单。</div>' : ''}
+    ${hint}
     ${actions}
     <span class="discipline-meta">${disciplineFormatTime(a.timestamp)}${a.read === false ? ' · 未读' : ''}</span>
   </li>`;
 }
 
 function buildPriceMonitorAiPrompt(symbol, alert) {
-  const sym = String(symbol || alert && alert.symbol || '').trim().toUpperCase() || '该标的';
+  const sym = String(symbol || (alert && alert.symbol) || '').trim().toUpperCase() || '该标的';
   const extra = alert && alert.message ? `告警内容：${alert.message}` : '';
   return [
     `我刚收到价格监控阈值告警，标的 ${sym}。`,
     extra,
-    '请基于我的纪律复盘与持仓数据，帮我做行为建议：',
-    '1) 是否值得打开复盘、核对计划与情绪；',
-    '2) 在「继续持有 / 减仓落账 / 止盈止损落账」里更符合纪律的方向（只谈纪律，不荐股、不给具体买卖点）；',
-    '3) 给出 1 条今日可检查的行动。',
-    '语气简洁，用条目回答。'
+    '请严格按下面三问回答（只谈纪律与行为，不要荐股、不要给具体买卖点/目标价）：',
+    '问1：继续持有 —— 在什么纪律条件下成立？',
+    '问2：减仓/止盈止损落账 —— 什么信号说明更符合我的规则？',
+    '问3：等待计划 —— 是否应先回「计划/执行」补计划再动作？',
+    '最后给 1 条今日可检查的行动，并明确提醒：若决定调仓，请到「执行」页落账，而不是口头决定。'
+  ].filter(Boolean).join('\n');
+}
+
+function buildPositionReevalAiPrompt(symbol, alert) {
+  const sym = String(symbol || (alert && alert.symbol) || '').trim().toUpperCase() || '该标的';
+  const note = (alert && alert.newsNote) || '';
+  const msg = alert && alert.message ? `告警/记录：${alert.message}` : '';
+  const isPass = alert && (alert.ruleId === 'ok' || (alert.level === 'info' && String(alert.title || '').indexOf('纪律检查通过') >= 0));
+  let reasonLine = '触发：我手动标记该持仓需再评估（可能因外部消息）。';
+  if (alert && alert.reason === 'planClosed') {
+    reasonLine = '触发：关闭计划后仍持有模拟仓位。';
+  } else if (isPass) {
+    reasonLine = '触发：纪律检查通过（未触发门禁告警），但我仍想做一次再评估。';
+  } else if (alert && alert.level && alert.level !== 'info') {
+    reasonLine = `触发：纪律告警（${alert.level}），我想再评估下一步是否符合规则。`;
+  }
+  return [
+    `我需要对持仓/成交 ${sym} 做纪律再评估。`,
+    reasonLine,
+    msg,
+    note ? `我提供的消息/备注：\n${note}` : (isPass ? '（无额外消息；请基于「已通过门禁」这一事实做行为复盘，不要假设未给出的利好/利空。）' : '（未粘贴具体消息，请只基于纪律与持仓行为框架提问式回答）'),
+    '请严格按下面三问回答（只谈纪律与行为，不要荐股、不要给买卖点/目标价，不要解读未给出的消息事实）：',
+    '问1：在现有计划与规则下，继续持有/维持本次操作需满足哪些纪律条件？',
+    '问2：什么情况下更应先「补/重建计划」而不是立刻再调仓？',
+    '问3：若下一步要调仓，落账前应自检哪 2 条规则（仓位/情绪/动机/冷静期等）？',
+    '最后给 1 条今日可检查行动，并提醒：调仓请到「执行」页落账。'
   ].filter(Boolean).join('\n');
 }
 
@@ -794,6 +1103,15 @@ async function handlePriceMonitorAlertAction(action, symbol, alertId) {
   const sym = String(symbol || '').trim().toUpperCase();
   if (action === 'review') {
     switchDisciplineTab('review');
+    return;
+  }
+  if (action === 'plan') {
+    switchDisciplineTab('plan');
+    const input = document.getElementById('plan-symbol');
+    if (input && sym) {
+      input.value = sym;
+      input.focus();
+    }
     return;
   }
   if (action === 'trade') {
@@ -807,17 +1125,23 @@ async function handlePriceMonitorAlertAction(action, symbol, alertId) {
     if (fold) fold.open = true;
     return;
   }
-  if (action === 'ai') {
+  if (action === 'ai' || action === 'ai-reeval') {
     switchDisciplineTab('review');
-    let alert = null;
+    let alertRec = null;
     try {
       const state = await loadDisciplineState();
-      alert = (state.alerts || []).find((a) => a && a.id === alertId) || null;
+      alertRec = (state.alerts || []).find((a) => a && a.id === alertId) || null;
     } catch (e) { /* ignore */ }
-    const prompt = buildPriceMonitorAiPrompt(sym, alert);
+    const prompt = action === 'ai-reeval'
+      ? buildPositionReevalAiPrompt(sym, alertRec)
+      : buildPriceMonitorAiPrompt(sym, alertRec);
     setTimeout(() => {
       if (typeof window.sendAiAssistantMessage === 'function') {
-        window.sendAiAssistantMessage(prompt);
+        window.sendAiAssistantMessage(prompt, { bindLedger: true }).then(() => {
+          showAiFollowTradeHint(sym);
+        }).catch(() => {
+          showAiFollowTradeHint(sym);
+        });
       } else {
         const input = document.getElementById('chat-input');
         if (input) {
@@ -828,6 +1152,584 @@ async function handlePriceMonitorAlertAction(action, symbol, alertId) {
       }
     }, 80);
   }
+}
+
+function showAiFollowTradeHint(symbol) {
+  const mount = document.getElementById('discipline-ai-mount') || document.getElementById('discipline-review-box');
+  if (!mount) return;
+  let bar = document.getElementById('discipline-ai-follow-trade');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'discipline-ai-follow-trade';
+    bar.className = 'discipline-gate-pro-hint';
+    mount.appendChild(bar);
+  }
+  const sym = String(symbol || '').trim().toUpperCase();
+  bar.innerHTML = `看完建议后若决定调仓：请到「执行」页落账${sym ? '（已可填 ' + disciplineEscapeHtml(sym) + '）' : ''}，避免口头决定。<button type="button" id="discipline-ai-goto-trade">去执行落账</button>`;
+  const btn = document.getElementById('discipline-ai-goto-trade');
+  if (btn) {
+    btn.onclick = () => {
+      switchDisciplineTab('record');
+      const input = document.getElementById('discipline-symbol');
+      if (input && sym) {
+        input.value = sym;
+        input.dispatchEvent(new Event('change'));
+      }
+    };
+  }
+}
+
+function buildMonthlyInterceptionReport(trades, alerts) {
+  const now = new Date();
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+  const monthLabel = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  const monthAlerts = (alerts || []).filter((a) => a && Number(a.timestamp) >= monthStart && a.ruleId !== 'ok');
+  const monthTrades = (trades || []).filter((t) => t && Number(t.timestamp) >= monthStart);
+  const critical = monthAlerts.filter((a) => a.level === 'critical').length;
+  const warning = monthAlerts.filter((a) => a.level === 'warning').length;
+  const forced = monthTrades.filter((t) => t.forcedOverride).length;
+  const priceHits = monthAlerts.filter((a) => a.source === 'priceMonitor' || String(a.ruleId || '').startsWith('dailyMove') || String(a.ruleId || '').startsWith('price')).length;
+  const highEmotion = monthTrades.filter((t) => Number(t.emotion) >= 4).length;
+
+  let verdict = '';
+  if (critical + forced + priceHits === 0 && monthTrades.length === 0) {
+    verdict = '本月尚无足够样本。坚持计划→门禁→落账后，这里会显示「门禁替你挡了多少次」。';
+  } else if (forced > critical && forced > 0) {
+    verdict = `本月强制突破 ${forced} 次偏高。续费 Pro 的意义在于：把规则改成你真正愿意遵守的阈值，并拉长 30/90 日镜子，而不是多盯几只股票。`;
+  } else if (critical + priceHits > 0) {
+    verdict = `本月门禁/阈值提醒合计 ${critical + priceHits} 次。若没有这些提醒，你更可能在情绪高点加仓或无计划下单——这就是每月几美元买的「行为保险」。`;
+  } else {
+    verdict = `本月执行较稳（强制突破 ${forced}，高情绪 ${highEmotion}）。继续用长复盘看趋势；Pro 适合把固定模板改成你的规则。`;
+  }
+
+  return { monthLabel, critical, warning, forced, priceHits, highEmotion, tradeCount: monthTrades.length, verdict };
+}
+
+function renderMonthlyInterceptionHtml(report) {
+  if (!report) return '';
+  return `
+    <div class="discipline-month-report" id="discipline-month-report">
+      <h4>本月拦截价值 · ${disciplineEscapeHtml(report.monthLabel)}</h4>
+      <ul class="discipline-month-report-stats">
+        <li><strong>${report.critical}</strong><span>critical 告警</span></li>
+        <li><strong>${report.forced}</strong><span>强制突破</span></li>
+        <li><strong>${report.priceHits}</strong><span>价格阈值</span></li>
+      </ul>
+      <p class="discipline-month-report-verdict">${disciplineEscapeHtml(report.verdict)}</p>
+      <p class="discipline-meta">高情绪成交 ${report.highEmotion} · 本月落账 ${report.tradeCount} · warning ${report.warning}</p>
+    </div>
+  `;
+}
+
+function disciplineDayKey(ts) {
+  const d = new Date(Number(ts) || 0);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/** 近 N 日违规/强制突破序列（曲线用） */
+function buildDisciplineDaySeries(trades, alerts, days) {
+  const n = Math.max(7, Math.min(90, Number(days) || 30));
+  const now = new Date();
+  const keys = [];
+  for (let i = n - 1; i >= 0; i--) {
+    const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+    keys.push(
+      `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
+    );
+  }
+  const map = {};
+  keys.forEach((k) => { map[k] = { day: k, critical: 0, warning: 0, forced: 0 }; });
+  (trades || []).forEach((t) => {
+    if (!t || !t.forcedOverride) return;
+    const k = disciplineDayKey(t.timestamp);
+    if (map[k]) map[k].forced += 1;
+  });
+  (alerts || []).forEach((a) => {
+    if (!a || a.ruleId === 'ok') return;
+    const k = disciplineDayKey(a.timestamp);
+    if (!map[k]) return;
+    if (a.level === 'critical') map[k].critical += 1;
+    else if (a.level === 'warning') map[k].warning += 1;
+  });
+  return keys.map((k) => map[k]);
+}
+
+function renderDisciplineCurveSvg(series) {
+  const pts = series || [];
+  if (pts.length < 2) return '';
+  const w = 560;
+  const h = 120;
+  const padL = 28;
+  const padR = 8;
+  const padT = 12;
+  const padB = 22;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+  let maxY = 1;
+  pts.forEach((p) => {
+    maxY = Math.max(maxY, p.critical + p.warning, p.forced);
+  });
+  const xAt = (i) => padL + (i / (pts.length - 1)) * plotW;
+  const yAt = (v) => padT + plotH - (v / maxY) * plotH;
+  const pathFor = (getter) => pts.map((p, i) => `${i === 0 ? 'M' : 'L'}${xAt(i).toFixed(1)},${yAt(getter(p)).toFixed(1)}`).join(' ');
+  const first = pts[0].day.slice(5);
+  const last = pts[pts.length - 1].day.slice(5);
+  return `
+    <div class="discipline-curve-wrap">
+      <div class="discipline-curve-legend">
+        <span class="discipline-curve-leg crit">critical+warning</span>
+        <span class="discipline-curve-leg force">强制突破</span>
+      </div>
+      <svg class="discipline-curve-svg" viewBox="0 0 ${w} ${h}" role="img" aria-label="违规曲线">
+        <line x1="${padL}" y1="${padT}" x2="${padL}" y2="${padT + plotH}" stroke="#cbd5e1" />
+        <line x1="${padL}" y1="${padT + plotH}" x2="${padL + plotW}" y2="${padT + plotH}" stroke="#cbd5e1" />
+        <text x="${padL - 4}" y="${padT + 4}" text-anchor="end" font-size="10" fill="#64748b">${maxY}</text>
+        <text x="${padL - 4}" y="${padT + plotH}" text-anchor="end" font-size="10" fill="#64748b">0</text>
+        <text x="${padL}" y="${h - 4}" font-size="10" fill="#64748b">${first}</text>
+        <text x="${padL + plotW}" y="${h - 4}" text-anchor="end" font-size="10" fill="#64748b">${last}</text>
+        <path d="${pathFor((p) => p.critical + p.warning)}" fill="none" stroke="#dc2626" stroke-width="2" />
+        <path d="${pathFor((p) => p.forced)}" fill="none" stroke="#ea580c" stroke-width="2" />
+      </svg>
+    </div>
+  `;
+}
+
+function buildAnnualReportCard(trades, alerts, rollups, year) {
+  const y = Number(year) || new Date().getFullYear();
+  const nearFloor = disciplineMonthKey(Date.now() - DISCIPLINE_TRADE_RETENTION_MS);
+  const months = [];
+  for (let m = 1; m <= 12; m++) {
+    const mk = `${y}-${String(m).padStart(2, '0')}`;
+    const fromDetail = summarizeMonthFromItems(mk, trades, alerts);
+    const stored = (rollups && rollups[mk]) || null;
+    // 近 90 天窗口内只信明细，避免旧 rollup 虚高污染
+    const inNearWindow = mk >= nearFloor;
+    let row;
+    if (inNearWindow) {
+      row = fromDetail;
+    } else if (stored) {
+      row = stored;
+    } else {
+      row = fromDetail;
+    }
+    months.push(row);
+  }
+  const totals = months.reduce((acc, r) => {
+    acc.trades += r.trades || 0;
+    acc.critical += r.critical || 0;
+    acc.warning += r.warning || 0;
+    acc.forced += r.forced || 0;
+    acc.highEmotion += r.highEmotion || 0;
+    acc.priceHits += r.priceHits || 0;
+    return acc;
+  }, { trades: 0, critical: 0, warning: 0, forced: 0, highEmotion: 0, priceHits: 0 });
+
+  const health = window.DisciplineEngine.calcHealthScore(trades, alerts, 30);
+  let worst = null;
+  months.forEach((r) => {
+    const score = (r.forced || 0) * 2 + (r.critical || 0);
+    if (!worst || score > worst.score) worst = { monthKey: r.monthKey, score, forced: r.forced || 0, critical: r.critical || 0 };
+  });
+
+  let verdict = '';
+  if (totals.trades === 0 && totals.critical === 0) {
+    verdict = `${y} 年样本不足。持续落账后，成绩单会累积月度拦截与强制突破。`;
+  } else if (totals.forced >= 5) {
+    verdict = `${y} 年强制突破 ${totals.forced} 次偏多。建议用规则共创把阈值改成你愿意遵守的，而不是关掉门禁。`;
+  } else if (totals.critical + totals.priceHits > 0) {
+    verdict = `${y} 年门禁/阈值提醒 ${totals.critical + totals.priceHits} 次——这是行为保险生效的证据。`;
+  } else {
+    verdict = `${y} 年执行较稳。把成绩单当作续费前的镜子，而不是交易次数排行榜。`;
+  }
+
+  const reportText = [
+    `【美股纪律执行器 · ${y} 年度纪律成绩单】`,
+    verdict,
+    '',
+    `成交 ${totals.trades} · critical ${totals.critical} · warning ${totals.warning} · 强制突破 ${totals.forced}`,
+    `高情绪 ${totals.highEmotion} · 价格阈值 ${totals.priceHits}`,
+    `健康度（近30笔） ${health.score}（${health.label}）`,
+    worst && worst.score > 0 ? `压力最大月份：${worst.monthKey}（强制 ${worst.forced} · critical ${worst.critical}）` : '',
+    '',
+    '月度：',
+    ...months.filter((r) => (r.trades || 0) + (r.critical || 0) + (r.forced || 0) > 0).map((r) =>
+      `${r.monthKey}: 成交${r.trades||0} crit${r.critical||0} 强制${r.forced||0}`
+    ),
+    '',
+    '生成于 ' + new Date().toLocaleString()
+  ].filter(Boolean).join('\n');
+
+  return { year: y, months, totals, health, worst, verdict, reportText };
+}
+
+function renderAnnualReportHtml(card, isPro) {
+  if (!card) return '';
+  if (!isPro) {
+    return `
+      <div class="discipline-annual-report locked">
+        <h4>年度纪律成绩单 · ${card.year}</h4>
+        <p class="discipline-meta">Pro 可查看全年月度拦截与强制突破汇总（含 90 天外的月度折叠数据）。</p>
+        <button type="button" id="discipline-unlock-annual" class="discipline-range-btn">解锁年度成绩单 · Pro</button>
+      </div>
+    `;
+  }
+  const monthBits = card.months
+    .filter((r) => (r.trades || 0) + (r.critical || 0) + (r.forced || 0) > 0)
+    .map((r) => `<li><strong>${disciplineEscapeHtml(r.monthKey)}</strong> 成交${r.trades || 0} · crit${r.critical || 0} · 强制${r.forced || 0}</li>`)
+    .join('') || '<li class="discipline-meta">本年尚无样本月</li>';
+  return `
+    <div class="discipline-annual-report" id="discipline-annual-report">
+      <div class="discipline-review-head">
+        <h4>年度纪律成绩单 · ${card.year}</h4>
+        <button type="button" id="discipline-copy-annual" class="discipline-copy-weekly">复制成绩单</button>
+      </div>
+      <ul class="discipline-month-report-stats">
+        <li><strong>${card.totals.trades}</strong><span>成交</span></li>
+        <li><strong>${card.totals.forced}</strong><span>强制突破</span></li>
+        <li><strong>${card.totals.critical}</strong><span>critical</span></li>
+      </ul>
+      <p class="discipline-month-report-verdict">${disciplineEscapeHtml(card.verdict)}</p>
+      <p class="discipline-meta">健康度 ${card.health.score} · ${disciplineEscapeHtml(card.health.label)} · 高情绪 ${card.totals.highEmotion} · 阈值 ${card.totals.priceHits}</p>
+      <ul class="discipline-annual-months">${monthBits}</ul>
+    </div>
+  `;
+}
+
+async function exportDisciplineLedger() {
+  const state = await loadDisciplineState();
+  const blob = {
+    version: DISCIPLINE_LEDGER_VERSION,
+    exportedAt: new Date().toISOString(),
+    product: '美股纪律执行器',
+    trades: state.trades || [],
+    positions: state.positions || {},
+    alerts: state.alerts || [],
+    rules: state.storedRules || state.rules || {},
+    plans: state.plans || [],
+    sectorMap: state.userSectorMap || {},
+    monthlyRollups: state.monthlyRollups || {}
+  };
+  const text = JSON.stringify(blob, null, 2);
+  const file = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  const stamp = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `discipline-ledger-${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return blob;
+}
+
+const DISCIPLINE_LEDGER_MAX_BYTES = 5 * 1024 * 1024;
+const DISCIPLINE_LEDGER_MAX_TRADES = 5000;
+const DISCIPLINE_LEDGER_MAX_ALERTS = 2000;
+const DISCIPLINE_LEDGER_MAX_PLANS = 500;
+
+function disciplineIsPlainObject(v) {
+  return !!v && typeof v === 'object' && !Array.isArray(v) && Object.prototype.toString.call(v) === '[object Object]';
+}
+
+function disciplineSanitizePlainObject(obj, maxKeys) {
+  if (!disciplineIsPlainObject(obj)) return {};
+  const out = {};
+  const keys = Object.keys(obj).slice(0, maxKeys || 500);
+  keys.forEach((k) => {
+    if (k === '__proto__' || k === 'constructor' || k === 'prototype') return;
+    out[k] = obj[k];
+  });
+  return out;
+}
+
+function sanitizeImportedTrade(t) {
+  if (!disciplineIsPlainObject(t)) return null;
+  const symbol = String(t.symbol || '').trim().toUpperCase();
+  const ts = Number(t.timestamp);
+  if (!symbol || !DISCIPLINE_SYMBOL_RE.test(symbol) || !Number.isFinite(ts) || ts <= 0) return null;
+  return {
+    id: t.id ? String(t.id).slice(0, 64) : ('dt_imp_' + ts + '_' + Math.random().toString(36).slice(2, 8)),
+    symbol,
+    direction: t.direction === 'sell' ? 'sell' : 'buy',
+    price: t.price == null || t.price === '' ? null : Number(t.price),
+    positionPct: Number(t.positionPct) || 0,
+    motive: String(t.motive || 'rebalance').slice(0, 32),
+    emotion: Math.min(5, Math.max(1, Number(t.emotion) || 2)),
+    marketSession: ['preMarket', 'afterHours', 'regular'].indexOf(t.marketSession) >= 0 ? t.marketSession : 'regular',
+    timestamp: ts,
+    planId: t.planId ? String(t.planId).slice(0, 64) : undefined,
+    forcedOverride: !!t.forcedOverride,
+    overrideNote: t.overrideNote ? String(t.overrideNote).slice(0, 200) : undefined
+  };
+}
+
+function sanitizeImportedAlert(a) {
+  if (!disciplineIsPlainObject(a)) return null;
+  const ts = Number(a.timestamp);
+  if (!Number.isFinite(ts) || ts <= 0) return null;
+  return {
+    id: a.id ? String(a.id).slice(0, 64) : ('da_imp_' + ts + '_' + Math.random().toString(36).slice(2, 6)),
+    level: a.level === 'critical' || a.level === 'warning' || a.level === 'info' ? a.level : 'info',
+    title: String(a.title || '告警').slice(0, 120),
+    message: String(a.message || '').slice(0, 500),
+    ruleId: String(a.ruleId || 'imported').slice(0, 64),
+    priority: Number(a.priority) || 9,
+    symbol: a.symbol ? String(a.symbol).trim().toUpperCase().slice(0, 12) : '',
+    tradeId: a.tradeId ? String(a.tradeId).slice(0, 64) : undefined,
+    timestamp: ts,
+    read: !!a.read,
+    source: a.source ? String(a.source).slice(0, 32) : undefined
+  };
+}
+
+function sanitizeImportedPlan(p) {
+  if (!disciplineIsPlainObject(p)) return null;
+  const symbol = String(p.symbol || '').trim().toUpperCase();
+  if (!symbol || !DISCIPLINE_SYMBOL_RE.test(symbol)) return null;
+  return {
+    id: p.id ? String(p.id).slice(0, 64) : ('dp_imp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
+    symbol,
+    direction: p.direction === 'sell' || p.direction === 'any' ? p.direction : 'buy',
+    maxPositionPct: Number(p.maxPositionPct) || 10,
+    maxEmotion: Math.min(5, Math.max(1, Number(p.maxEmotion) || 3)),
+    allowedMotives: Array.isArray(p.allowedMotives) ? p.allowedMotives.slice(0, 12).map((x) => String(x).slice(0, 32)) : undefined,
+    note: String(p.note || '').slice(0, 200),
+    status: p.status === 'closed' ? 'closed' : 'open',
+    createdAt: Number(p.createdAt) || Date.now(),
+    closedAt: p.closedAt ? Number(p.closedAt) : undefined,
+    lastFilledTradeId: p.lastFilledTradeId ? String(p.lastFilledTradeId).slice(0, 64) : undefined,
+    lastFilledAt: p.lastFilledAt ? Number(p.lastFilledAt) : undefined
+  };
+}
+
+function sanitizeImportedRollups(map) {
+  const src = disciplineSanitizePlainObject(map, DISCIPLINE_ROLLUP_KEEP_MONTHS + 5);
+  const out = {};
+  Object.keys(src).forEach((mk) => {
+    if (!/^\d{4}-\d{2}$/.test(mk)) return;
+    const r = src[mk];
+    if (!disciplineIsPlainObject(r)) return;
+    out[mk] = {
+      monthKey: mk,
+      trades: Math.max(0, Number(r.trades) || 0),
+      critical: Math.max(0, Number(r.critical) || 0),
+      warning: Math.max(0, Number(r.warning) || 0),
+      forced: Math.max(0, Number(r.forced) || 0),
+      highEmotion: Math.max(0, Number(r.highEmotion) || 0),
+      priceHits: Math.max(0, Number(r.priceHits) || 0),
+      alertsSealed: !!r.alertsSealed,
+      updatedAt: Number(r.updatedAt) || Date.now()
+    };
+  });
+  return out;
+}
+
+function validateAndNormalizeLedgerPayload(data, fileSize) {
+  if (fileSize > DISCIPLINE_LEDGER_MAX_BYTES) {
+    return { ok: false, error: `文件过大（上限 ${Math.round(DISCIPLINE_LEDGER_MAX_BYTES / 1024 / 1024)}MB）` };
+  }
+  if (!disciplineIsPlainObject(data)) return { ok: false, error: '无效账本' };
+  if (Object.prototype.hasOwnProperty.call(data, '__proto__')) {
+    return { ok: false, error: '账本含非法字段' };
+  }
+  const rawTrades = Array.isArray(data.trades) ? data.trades : [];
+  const rawAlerts = Array.isArray(data.alerts) ? data.alerts : [];
+  const rawPlans = Array.isArray(data.plans) ? data.plans : [];
+  if (rawTrades.length > DISCIPLINE_LEDGER_MAX_TRADES) {
+    return { ok: false, error: `成交条数过多（上限 ${DISCIPLINE_LEDGER_MAX_TRADES}）` };
+  }
+  if (rawAlerts.length > DISCIPLINE_LEDGER_MAX_ALERTS) {
+    return { ok: false, error: `告警条数过多（上限 ${DISCIPLINE_LEDGER_MAX_ALERTS}）` };
+  }
+  if (rawPlans.length > DISCIPLINE_LEDGER_MAX_PLANS) {
+    return { ok: false, error: `计划条数过多（上限 ${DISCIPLINE_LEDGER_MAX_PLANS}）` };
+  }
+  const trades = rawTrades.map(sanitizeImportedTrade).filter(Boolean);
+  const alerts = rawAlerts.map(sanitizeImportedAlert).filter(Boolean);
+  const plans = rawPlans.map(sanitizeImportedPlan).filter(Boolean);
+  const positionsIn = disciplineSanitizePlainObject(data.positions, 200);
+  const positions = {};
+  Object.keys(positionsIn).forEach((sym) => {
+    const s = String(sym).trim().toUpperCase();
+    if (!DISCIPLINE_SYMBOL_RE.test(s)) return;
+    const p = positionsIn[sym];
+    if (!disciplineIsPlainObject(p)) return;
+    positions[s] = {
+      symbol: s,
+      positionPct: Number(p.positionPct) || 0,
+      avgCost: p.avgCost == null ? null : Number(p.avgCost),
+      costWeightPct: p.costWeightPct == null ? undefined : Number(p.costWeightPct),
+      updatedAt: Number(p.updatedAt) || Date.now()
+    };
+  });
+  const sectorMap = {};
+  const sectorIn = disciplineSanitizePlainObject(data.sectorMap, 500);
+  Object.keys(sectorIn).forEach((sym) => {
+    const s = String(sym).trim().toUpperCase();
+    if (!DISCIPLINE_SYMBOL_RE.test(s)) return;
+    sectorMap[s] = String(sectorIn[sym]).slice(0, 32);
+  });
+  const rules = disciplineSanitizePlainObject(data.rules, 40);
+  const monthlyRollups = sanitizeImportedRollups(data.monthlyRollups || {});
+  return { ok: true, trades, alerts, plans, positions, rules, sectorMap, monthlyRollups };
+}
+
+function dedupePlansById(plans) {
+  const byId = {};
+  (plans || []).forEach((p) => {
+    if (!p) return;
+    const id = p.id || ('anon_' + p.symbol + '_' + p.createdAt);
+    byId[id] = p;
+  });
+  return Object.keys(byId).map((k) => byId[k]);
+}
+
+/**
+ * @param {File} file
+ * @param {'merge'|'replace'} mode
+ */
+async function importDisciplineLedger(file, mode) {
+  if (!file) return { ok: false, error: '未选择文件' };
+  const text = await file.text();
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch (e) {
+    return { ok: false, error: 'JSON 解析失败' };
+  }
+  const normalized = validateAndNormalizeLedgerPayload(data, file.size || text.length);
+  if (!normalized.ok) return normalized;
+
+  const { trades, alerts, plans, positions, rules, sectorMap, monthlyRollups } = normalized;
+  const isPro = typeof isProLicense === 'function' ? await isProLicense() : false;
+
+  if (mode === 'replace' && !isPro) {
+    return { ok: false, error: '覆盖导入需 Pro。Free 仅支持合并导入；请先导出备份，或升级后再覆盖。' };
+  }
+
+  if (mode === 'merge') {
+    const cur = await loadDisciplineState();
+    const byId = {};
+    (cur.trades || []).concat(trades).forEach((t) => {
+      if (t && t.id) byId[t.id] = t;
+      else if (t) byId['anon_' + t.timestamp + '_' + t.symbol] = t;
+    });
+    const mergedTrades = Object.keys(byId).map((k) => byId[k]);
+    const alertById = {};
+    (cur.alerts || []).concat(alerts).forEach((a) => {
+      if (a && a.id) alertById[a.id] = a;
+    });
+    const mergedAlerts = Object.keys(alertById).map((k) => alertById[k]).slice(0, 200);
+    const mergedPlans = dedupePlansById((cur.plans || []).concat(plans));
+    const pruned = await pruneDisciplineTradesWithRollups(mergedTrades, mergedAlerts);
+    const payload = {};
+    payload[DISCIPLINE_STORAGE_KEYS.trades] = pruned.trades;
+    payload[DISCIPLINE_STORAGE_KEYS.alerts] = mergedAlerts;
+    payload[DISCIPLINE_STORAGE_KEYS.positions] = Object.assign({}, cur.positions, positions);
+    payload[DISCIPLINE_STORAGE_KEYS.plans] = mergedPlans;
+    payload[DISCIPLINE_STORAGE_KEYS.sectorMap] = Object.assign({}, cur.userSectorMap, sectorMap);
+    // 旧月保留已有 rollup；近窗与当月以 prune 结果为准
+    payload[DISCIPLINE_STORAGE_KEYS.monthlyRollups] = Object.assign({}, monthlyRollups, cur.monthlyRollups, pruned.monthlyRollups);
+    if (isPro && Object.keys(rules).length) {
+      payload[DISCIPLINE_STORAGE_KEYS.rules] = window.DisciplineEngine.getMergedRules(
+        window.DisciplineEngine.pickProRuleFields(rules)
+      );
+    }
+    await disciplineStorageSet(payload);
+  } else {
+    const pruned = await pruneDisciplineTradesWithRollups(trades, alerts);
+    const payload = {};
+    payload[DISCIPLINE_STORAGE_KEYS.trades] = pruned.trades;
+    payload[DISCIPLINE_STORAGE_KEYS.alerts] = alerts.slice(0, 200);
+    payload[DISCIPLINE_STORAGE_KEYS.positions] = positions;
+    payload[DISCIPLINE_STORAGE_KEYS.plans] = dedupePlansById(plans);
+    payload[DISCIPLINE_STORAGE_KEYS.sectorMap] = sectorMap;
+    payload[DISCIPLINE_STORAGE_KEYS.monthlyRollups] = Object.assign({}, monthlyRollups, pruned.monthlyRollups);
+    if (isPro && Object.keys(rules).length) {
+      payload[DISCIPLINE_STORAGE_KEYS.rules] = window.DisciplineEngine.getMergedRules(
+        window.DisciplineEngine.pickProRuleFields(rules)
+      );
+    }
+    await disciplineStorageSet(payload);
+  }
+  return { ok: true, mode };
+}
+
+/** @returns {'merge'|'replace'|null} */
+function promptLedgerImportMode(isPro) {
+  const tip = isPro
+    ? '账本导入方式（输入英文）：\nmerge = 合并\nreplace = 覆盖（会清空当前账本）\ncancel = 取消'
+    : '账本导入方式（输入英文）：\nmerge = 合并\ncancel = 取消\n（覆盖导入需 Pro）';
+  const raw = window.prompt(tip, 'merge');
+  if (raw == null) return null;
+  const v = String(raw).trim().toLowerCase();
+  if (!v || v === 'cancel' || v === 'c') return null;
+  if (v === 'merge' || v === 'm') return 'merge';
+  if (v === 'replace' || v === 'r') return 'replace';
+  alert('未识别的选项，已取消。请输入 merge / replace / cancel');
+  return null;
+}
+
+function exportDisciplineRuleTemplate() {
+  const formRules = readDisciplineRulesFromForm();
+  const pack = {
+    version: 1,
+    type: 'discipline-rule-template',
+    exportedAt: new Date().toISOString(),
+    label: '我的规则模板',
+    rules: window.DisciplineEngine.pickProRuleFields(formRules)
+  };
+  const text = JSON.stringify(pack, null, 2);
+  const file = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `discipline-rules-${new Date().toISOString().slice(0, 10)}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return pack;
+}
+
+function readDisciplineRulesFromForm() {
+  return {
+    hardBlockOnCritical: !!(document.getElementById('rule-hardBlockOnCritical') || {}).checked,
+    requireTradePlan: !!(document.getElementById('rule-requireTradePlan') || {}).checked,
+    confirmCooldownSeconds: Number((document.getElementById('rule-confirmCooldownSeconds') || {}).value),
+    singlePositionCapPct: Number((document.getElementById('rule-singlePositionCapPct') || {}).value),
+    sectorCapPct: Number((document.getElementById('rule-sectorCapPct') || {}).value),
+    stopLossPct: Number((document.getElementById('rule-stopLossPct') || {}).value),
+    takeProfitPct: Number((document.getElementById('rule-takeProfitPct') || {}).value),
+    emotionAlertThreshold: Number((document.getElementById('rule-emotionAlertThreshold') || {}).value),
+    cooldownHours: Number((document.getElementById('rule-cooldownHours') || {}).value),
+    afterHoursSizeWarningPct: Number((document.getElementById('rule-afterHoursSizeWarningPct') || {}).value),
+    averagingDownDropPct: Number((document.getElementById('rule-averagingDownDropPct') || {}).value),
+    revengeTradeCooldownMinutes: Number((document.getElementById('rule-revengeTradeCooldownMinutes') || {}).value),
+    maxDailyTrades: Number((document.getElementById('rule-maxDailyTrades') || {}).value),
+    pdtAccountEquity: Number((document.getElementById('rule-pdtAccountEquity') || {}).value),
+    pdtLookbackTradingDays: Number((document.getElementById('rule-pdtLookbackTradingDays') || {}).value),
+    isMarginAccount: !!(document.getElementById('rule-isMarginAccount') || {}).checked,
+    pdtEnabled: !!(document.getElementById('rule-pdtEnabled') || {}).checked
+  };
+}
+
+async function buildRuleCocreateMessage() {
+  const state = await loadDisciplineState();
+  const month = buildMonthlyInterceptionReport(state.trades, state.alerts);
+  const template = window.DisciplineEngine.pickProRuleFields(state.storedRules || state.rules);
+  return [
+    '【规则共创】美股纪律执行器',
+    `希望作者帮我根据本月数据调规则阈值。`,
+    `本月：${month.monthLabel} · critical ${month.critical} · 强制突破 ${month.forced} · 阈值 ${month.priceHits}`,
+    month.verdict,
+    '',
+    '当前 Pro 规则（可改）：',
+    JSON.stringify(template, null, 2),
+    '',
+    `联系：mackliu007@gmail.com`
+  ].join('\n');
 }
 
 function showDisciplineSubmitResult(alertRecords) {
@@ -944,6 +1846,18 @@ function fillDisciplineRulesForm(rules) {
   if (hardEl) hardEl.checked = rules.hardBlockOnCritical !== false;
   const reqPlanEl = document.getElementById('rule-requireTradePlan');
   if (reqPlanEl) reqPlanEl.checked = rules.requireTradePlan !== false;
+  renderDisciplineRulePresetButtons();
+}
+
+function renderDisciplineRulePresetButtons() {
+  const host = document.getElementById('discipline-preset-buttons');
+  if (!host || !window.DisciplineEngine || !window.DisciplineEngine.RULE_PRESETS) return;
+  host.innerHTML = window.DisciplineEngine.RULE_PRESETS.map((p) => `
+    <button type="button" class="discipline-preset-card rule-pro-field" data-preset-id="${disciplineEscapeHtml(p.id)}" title="${disciplineEscapeHtml(p.blurb)}">
+      <strong>${disciplineEscapeHtml(p.label)}</strong>
+      <span>${disciplineEscapeHtml(p.blurb)}</span>
+    </button>
+  `).join('');
 }
 
 function renderDisciplinePlans(plans) {
@@ -981,12 +1895,38 @@ function renderDisciplineReview(trades, alerts, plans, options) {
   if (!box) return;
   const opts = options || {};
   const isPro = !!opts.isPro;
-  const days = opts.days || 7;
+  const days = opts.days || _disciplineReviewDays || 7;
+  _disciplineReviewDays = days;
+  const rollups = opts.monthlyRollups || {};
   const review = buildDisciplineWeeklyReview(trades, alerts, plans, {
     days,
     highlightForce: isPro
   });
   const health = review.health;
+
+  const monthReport = buildMonthlyInterceptionReport(trades, alerts);
+  const monthHtml = renderMonthlyInterceptionHtml(monthReport);
+  const annual = buildAnnualReportCard(trades, alerts, rollups, new Date().getFullYear());
+  const annualHtml = renderAnnualReportHtml(annual, isPro);
+
+  const curveDays = Math.max(days, 30);
+  const series = buildDisciplineDaySeries(trades, alerts, isPro ? curveDays : 7);
+  const curveHtml = isPro && days >= 30
+    ? `<h4 class="discipline-review-sub">近 ${curveDays} 日违规曲线</h4>${renderDisciplineCurveSvg(series)}`
+    : (isPro
+      ? '<p class="discipline-meta">切换到 30/90 日可查看违规曲线。</p>'
+      : '');
+
+  const ledgerBar = `
+    <div class="discipline-ledger-bar">
+      <button type="button" id="discipline-export-ledger" class="discipline-range-btn">导出账本</button>
+      <label class="discipline-import-label">
+        导入账本
+        <input type="file" id="discipline-import-ledger" accept="application/json,.json" hidden>
+      </label>
+      <span class="discipline-meta">含成交/计划/告警/规则/月度汇总；不含激活码与 API Key。Free 仅可合并导入，覆盖需 Pro。</span>
+    </div>
+  `;
 
   const rangeBtns = isPro
     ? `<div class="discipline-review-range" role="tablist">
@@ -994,76 +1934,82 @@ function renderDisciplineReview(trades, alerts, plans, options) {
           `<button type="button" class="discipline-range-btn${d === days ? ' active' : ''}" data-review-days="${d}">近 ${d} 日</button>`
         ).join('')}
       </div>`
-    : `<p class="discipline-meta">Free：近 7 日摘要。升级 Pro 可看 30/90 日趋势并导出周报。</p>`;
+    : `<div class="discipline-pro-lock-cta">
+        <p class="discipline-meta">Free：近 7 日摘要。30/90 日行为曲线、年度成绩单与周报导出是 Pro 主权益。</p>
+        <button type="button" id="discipline-unlock-review" class="discipline-range-btn">解锁 30/90 日复盘 · Pro</button>
+      </div>`;
 
-  if (review.tradeCount === 0) {
-    box.innerHTML = `
-      <div class="discipline-review-head">
-        <h3>近 ${days} 日复盘</h3>
-      </div>
-      ${rangeBtns}
+  const exportBtn = isPro
+    ? '<button type="button" id="discipline-copy-weekly" class="discipline-copy-weekly">复制周报</button>'
+    : '<button type="button" id="discipline-copy-weekly-locked" class="discipline-copy-weekly locked">复制周报 · Pro</button>';
+
+  const bodyCore = review.tradeCount === 0
+    ? `
       <p class="discipline-review-verdict">${disciplineEscapeHtml(review.conclusion)}</p>
       <div class="discipline-empty discipline-empty-guide" style="list-style:none;margin:12px 0;">
         <strong>还没有可复盘的成交</strong>
         <p>先到「计划」写一条，再到「执行」落账一笔，这里会出现违规与动机分布。</p>
       </div>
       <p class="discipline-meta">健康度（近 30 笔）：${health.score} · ${disciplineEscapeHtml(health.label)}</p>
-    `;
-    bindDisciplineReviewRange(trades, alerts, plans, isPro);
-    return;
-  }
-
-  const topHtml = review.topViolations.length
-    ? `<ol class="discipline-review-top">${review.topViolations.map((a) =>
-      `<li class="discipline-review-top-item level-${disciplineEscapeHtml(a.level)}${a.forced ? ' forced' : ''}">
-        <strong>[${disciplineEscapeHtml(a.level)}]</strong>
-        ${disciplineEscapeHtml(a.title)}
-        ${a.symbol ? ' · ' + disciplineEscapeHtml(a.symbol) : ''}
-        ${a.forced ? ' <span class="discipline-force-tag">强制突破</span>' : ''}
-        <div class="discipline-meta">${disciplineEscapeHtml(a.message)}</div>
-        <span class="discipline-meta">${disciplineFormatTime(a.timestamp)}</span>
-      </li>`
-    ).join('')}</ol>`
-    : '<p class="discipline-meta">本周期无 critical / warning 告警，保持。</p>';
-
-  const forcedBlock = review.forcedTrades.length
-    ? `<h4 class="discipline-review-sub">强制突破记录${isPro ? '（Pro 标红）' : ''}</h4>
-      <ul class="discipline-review-forced">${review.forcedTrades.map((t) =>
-        `<li class="discipline-forced-item${isPro ? ' highlight' : ''}">
-          <strong>${disciplineEscapeHtml(t.symbol)}</strong> ${disciplineEscapeHtml(t.direction)}
-          · ${Number(t.positionPct).toFixed(1)}% · 情绪 ${disciplineEscapeHtml(t.emotion)}
-          <span class="discipline-meta">${disciplineEscapeHtml(disciplineFormatTime(t.timestamp))}</span>
-        </li>`
-      ).join('')}</ul>`
-    : '';
-
-  const exportBtn = isPro
-    ? '<button type="button" id="discipline-copy-weekly" class="discipline-copy-weekly">复制周报</button>'
-    : '<button type="button" id="discipline-copy-weekly-locked" class="discipline-copy-weekly locked">复制周报 · Pro</button>';
+    `
+    : (() => {
+      const topHtml = review.topViolations.length
+        ? `<ol class="discipline-review-top">${review.topViolations.map((a) =>
+          `<li class="discipline-review-top-item level-${disciplineEscapeHtml(a.level)}${a.forced ? ' forced' : ''}">
+            <strong>[${disciplineEscapeHtml(a.level)}]</strong>
+            ${disciplineEscapeHtml(a.title)}
+            ${a.symbol ? ' · ' + disciplineEscapeHtml(a.symbol) : ''}
+            ${a.forced ? ' <span class="discipline-force-tag">强制突破</span>' : ''}
+            <div class="discipline-meta">${disciplineEscapeHtml(a.message)}</div>
+            <span class="discipline-meta">${disciplineFormatTime(a.timestamp)}</span>
+          </li>`
+        ).join('')}</ol>`
+        : '<p class="discipline-meta">本周期无 critical / warning 告警，保持。</p>';
+      const forcedBlock = review.forcedTrades.length
+        ? `<h4 class="discipline-review-sub">强制突破记录${isPro ? '（Pro 标红）' : ''}</h4>
+          <ul class="discipline-review-forced">${review.forcedTrades.map((t) =>
+            `<li class="discipline-forced-item${isPro ? ' highlight' : ''}">
+              <strong>${disciplineEscapeHtml(t.symbol)}</strong> ${disciplineEscapeHtml(t.direction)}
+              · ${Number(t.positionPct).toFixed(1)}% · 情绪 ${disciplineEscapeHtml(t.emotion)}
+              <span class="discipline-meta">${disciplineEscapeHtml(disciplineFormatTime(t.timestamp))}</span>
+            </li>`
+          ).join('')}</ul>`
+        : '';
+      return `
+        <p class="discipline-review-verdict">${disciplineEscapeHtml(review.conclusion)}</p>
+        <ul class="discipline-review-stats">
+          <li><strong>${review.tradeCount}</strong> 笔成交</li>
+          <li><strong>${review.critical}</strong> critical · <strong>${review.warning}</strong> warning</li>
+          <li><strong>${review.forced}</strong> 次强制突破</li>
+          <li>高情绪（≥4）<strong>${review.highEmotionPct}%</strong> · 盘外<strong>${review.offHoursPct}%</strong></li>
+          <li>有效计划 <strong>${review.openPlans}</strong> 个</li>
+          <li>健康度 <strong>${health.score}</strong>（近 30 笔 · ${disciplineEscapeHtml(health.label)}）</li>
+        </ul>
+        ${curveHtml}
+        <p><strong>动机分布：</strong>${disciplineEscapeHtml(review.motiveLines)}</p>
+        <h4 class="discipline-review-sub">Top 违规</h4>
+        ${topHtml}
+        ${forcedBlock}
+        <p class="discipline-meta">复盘目的：看清情绪化与违规频率，而不是追求交易次数。</p>
+      `;
+    })();
 
   box.innerHTML = `
     <div class="discipline-review-head">
       <h3>近 ${days} 日复盘</h3>
       ${exportBtn}
     </div>
+    ${monthHtml}
+    ${annualHtml}
+    ${ledgerBar}
     ${rangeBtns}
-    <p class="discipline-review-verdict">${disciplineEscapeHtml(review.conclusion)}</p>
-    <ul class="discipline-review-stats">
-      <li><strong>${review.tradeCount}</strong> 笔成交</li>
-      <li><strong>${review.critical}</strong> critical · <strong>${review.warning}</strong> warning</li>
-      <li><strong>${review.forced}</strong> 次强制突破</li>
-      <li>高情绪（≥4）<strong>${review.highEmotionPct}%</strong> · 盘外<strong>${review.offHoursPct}%</strong></li>
-      <li>有效计划 <strong>${review.openPlans}</strong> 个</li>
-      <li>健康度 <strong>${health.score}</strong>（近 30 笔 · ${disciplineEscapeHtml(health.label)}）</li>
-    </ul>
-    <p><strong>动机分布：</strong>${disciplineEscapeHtml(review.motiveLines)}</p>
-    <h4 class="discipline-review-sub">Top 违规</h4>
-    ${topHtml}
-    ${forcedBlock}
-    <p class="discipline-meta">复盘目的：看清情绪化与违规频率，而不是追求交易次数。</p>
+    ${bodyCore}
   `;
 
-  bindDisciplineReviewRange(trades, alerts, plans, isPro);
+  bindDisciplineReviewRange(trades, alerts, plans, isPro, rollups);
+  bindDisciplineReviewUpgradeCtas();
+  bindDisciplineLedgerActions();
+  bindDisciplineAnnualActions(annual);
 
   const copyBtn = document.getElementById('discipline-copy-weekly');
   if (copyBtn) {
@@ -1080,17 +2026,91 @@ function renderDisciplineReview(trades, alerts, plans, options) {
   const lockedBtn = document.getElementById('discipline-copy-weekly-locked');
   if (lockedBtn) {
     lockedBtn.onclick = () => {
-      if (typeof openLicenseUpgradeModal === 'function') openLicenseUpgradeModal();
+      if (typeof openLicenseUpgradeModal === 'function') {
+        openLicenseUpgradeModal({ reason: 'reviewLong' });
+      }
     };
   }
 }
 
-function bindDisciplineReviewRange(trades, alerts, plans, isPro) {
+function bindDisciplineLedgerActions() {
+  const exportBtn = document.getElementById('discipline-export-ledger');
+  if (exportBtn) {
+    exportBtn.onclick = async () => {
+      try {
+        await exportDisciplineLedger();
+        exportBtn.textContent = '已导出';
+        setTimeout(() => { exportBtn.textContent = '导出账本'; }, 1500);
+      } catch (e) {
+        alert('导出失败：' + (e && e.message ? e.message : e));
+      }
+    };
+  }
+  const importInput = document.getElementById('discipline-import-ledger');
+  if (importInput) {
+    importInput.onchange = async () => {
+      const file = importInput.files && importInput.files[0];
+      importInput.value = '';
+      if (!file) return;
+      const isPro = typeof isProLicense === 'function' ? await isProLicense() : false;
+      const mode = promptLedgerImportMode(isPro);
+      if (!mode) return;
+      if (mode === 'replace') {
+        const ok = confirm('覆盖导入将清空当前账本并替换为文件内容。\n请确认你已导出备份。\n\n继续覆盖？');
+        if (!ok) return;
+      }
+      const result = await importDisciplineLedger(file, mode);
+      if (!result.ok) {
+        alert(result.error || '导入失败');
+        return;
+      }
+      await refreshDisciplineUI();
+      alert(mode === 'merge' ? '已合并导入账本' : '已覆盖导入账本');
+    };
+  }
+}
+
+function bindDisciplineAnnualActions(annual) {
+  const unlock = document.getElementById('discipline-unlock-annual');
+  if (unlock) {
+    unlock.onclick = () => {
+      if (typeof openLicenseUpgradeModal === 'function') {
+        openLicenseUpgradeModal({ reason: 'reviewLong' });
+      }
+    };
+  }
+  const copy = document.getElementById('discipline-copy-annual');
+  if (copy && annual) {
+    copy.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(annual.reportText);
+        copy.textContent = '已复制';
+        setTimeout(() => { copy.textContent = '复制成绩单'; }, 1500);
+      } catch (e) {
+        prompt('复制以下成绩单：', annual.reportText);
+      }
+    };
+  }
+}
+
+function bindDisciplineReviewUpgradeCtas() {
+  const unlock = document.getElementById('discipline-unlock-review');
+  if (unlock) {
+    unlock.onclick = () => {
+      if (typeof openLicenseUpgradeModal === 'function') {
+        openLicenseUpgradeModal({ reason: 'reviewLong' });
+      }
+    };
+  }
+}
+
+function bindDisciplineReviewRange(trades, alerts, plans, isPro, rollups) {
   if (!isPro) return;
-  document.querySelectorAll('.discipline-range-btn').forEach((btn) => {
+  document.querySelectorAll('.discipline-range-btn[data-review-days]').forEach((btn) => {
     btn.onclick = () => {
       const days = Number(btn.getAttribute('data-review-days')) || 7;
-      renderDisciplineReview(trades, alerts, plans, { isPro: true, days });
+      _disciplineReviewDays = days;
+      renderDisciplineReview(trades, alerts, plans, { isPro: true, days, monthlyRollups: rollups });
     };
   });
 }
@@ -1269,7 +2289,11 @@ function showDisciplineGate(trade, previewResult) {
   const criticals = (previewResult.alerts || []).filter((a) => a.level === 'critical');
   body.innerHTML = '<ul>' + criticals.map((a) =>
     `<li class="discipline-alert-critical"><strong>${disciplineEscapeHtml(a.title)}</strong><div>${disciplineEscapeHtml(a.message)}</div></li>`
-  ).join('') + '</ul>';
+  ).join('') + '</ul>' +
+    `<div class="discipline-gate-pro-hint" id="discipline-gate-pro-hint">
+      Free 冷静秒数等为系统固定模板。若这是你的规则阈值，拦截结果可能不同。
+      <button type="button" id="discipline-gate-upgrade">升级自定义规则</button>
+    </div>`;
 
   const seconds = Math.max(0, Number(previewResult._confirmSeconds != null
     ? previewResult._confirmSeconds
@@ -1280,6 +2304,18 @@ function showDisciplineGate(trade, previewResult) {
   forceBtn.disabled = true;
   timerEl.textContent = String(left);
   gate.hidden = false;
+
+  const gateUpgrade = document.getElementById('discipline-gate-upgrade');
+  if (gateUpgrade) {
+    gateUpgrade.onclick = () => {
+      if (typeof openLicenseUpgradeModal === 'function') {
+        openLicenseUpgradeModal({
+          reason: 'customRules',
+          detail: '你正被 critical 门禁拦住。Pro 可把冷静秒数、仓位/情绪阈值改成你愿意遵守的版本——刚才若按你的规则，放行/拦截可能不同。'
+        });
+      }
+    };
+  }
 
   if (_disciplineGateTimer) clearInterval(_disciplineGateTimer);
   if (left <= 0) {
@@ -1313,7 +2349,8 @@ async function refreshDisciplineUI() {
   renderDisciplinePlans(state.plans);
   renderDisciplineReview(state.trades, state.alerts, state.plans, {
     isPro: !!license.isPro,
-    days: 7
+    days: license.isPro ? (_disciplineReviewDays || 7) : 7,
+    monthlyRollups: state.monthlyRollups || {}
   });
   // 表单展示：Pro 看用户配置；Free 看生效默认（模板锁）
   fillDisciplineRulesForm(license.isPro ? (state.storedRules || state.rules) : state.rules);
@@ -1328,7 +2365,7 @@ function applyDisciplineLicenseGates(status) {
   if (hint) {
     hint.textContent = isPro
       ? 'Pro：可自定义规则模板（冷静秒数、仓位/行业、情绪等）。建议保持硬拦截与「必须先有计划」开启。'
-      : 'Free 使用系统固定规则模板；升级 Pro 可自定义冷静秒数、仓位/行业上限、情绪阈值等。';
+      : 'Free 使用系统固定规则模板。主权益是「改成你的规则 + 30/90 日复盘」；点下方锁定区可看刚才若用你的阈值会怎样。';
   }
   if (banner) banner.hidden = isPro;
   document.querySelectorAll('.rule-pro-field').forEach((el) => {
@@ -1584,13 +2621,45 @@ function bindDisciplineEvents() {
   document.getElementById('discipline-plans-list').addEventListener('click', async (e) => {
     const btn = e.target.closest('.discipline-plan-close');
     if (!btn) return;
-    await closeDisciplinePlan(btn.getAttribute('data-plan-id'));
+    const result = await closeDisciplinePlan(btn.getAttribute('data-plan-id'));
+    if (!result.ok) {
+      if (result.error !== 'cancelled') alert('关闭计划失败');
+      return;
+    }
     await refreshDisciplineUI();
+    if (result.stillHolding) {
+      switchDisciplineTab('alerts');
+      alert(`${result.symbol} 计划已关闭，已写入「再评估」告警。请先再评估或重建计划。`);
+    }
   });
 
   const positionsList = document.getElementById('discipline-positions-list');
   if (positionsList) {
     positionsList.addEventListener('click', async (e) => {
+      const reevalBtn = e.target.closest('.discipline-position-reeval');
+      if (reevalBtn) {
+        const symbol = reevalBtn.getAttribute('data-symbol');
+        if (!symbol) return;
+        reevalBtn.disabled = true;
+        try {
+          const result = await markPositionForReevaluation(symbol);
+          if (!result.ok) {
+            if (result.error !== 'cancelled') {
+              alert(result.error === 'not_found' ? '持仓不存在' : '标记失败');
+            }
+            return;
+          }
+          await refreshDisciplineUI();
+          switchDisciplineTab('alerts');
+        } catch (err) {
+          console.error(err);
+          alert('标记失败，请重试');
+        } finally {
+          reevalBtn.disabled = false;
+        }
+        return;
+      }
+
       const btn = e.target.closest('.discipline-position-remove');
       if (!btn) return;
       const symbol = btn.getAttribute('data-symbol');
@@ -1652,7 +2721,106 @@ function bindDisciplineEvents() {
   const rulesUpgrade = document.getElementById('discipline-rules-upgrade');
   if (rulesUpgrade) {
     rulesUpgrade.addEventListener('click', () => {
-      if (typeof openLicenseUpgradeModal === 'function') openLicenseUpgradeModal();
+      if (typeof openLicenseUpgradeModal === 'function') {
+        openLicenseUpgradeModal({ reason: 'customRules' });
+      }
+    });
+  }
+
+  const presetHost = document.getElementById('discipline-preset-buttons');
+  if (presetHost) {
+    presetHost.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-preset-id]');
+      if (!btn) return;
+      const isPro = typeof isProLicense === 'function' ? await isProLicense() : false;
+      if (!isPro) {
+        if (typeof openLicenseUpgradeModal === 'function') {
+          openLicenseUpgradeModal({ reason: 'customRules', detail: '应用规则模板需要 Pro。' });
+        }
+        return;
+      }
+      const preset = window.DisciplineEngine.getRulePreset(btn.getAttribute('data-preset-id'));
+      if (!preset) return;
+      await saveDisciplineRules(preset.rules);
+      fillDisciplineRulesForm(window.DisciplineEngine.getMergedRules(preset.rules));
+      const saved = document.getElementById('discipline-rules-saved');
+      if (saved) {
+        saved.hidden = false;
+        saved.textContent = `已应用模板「${preset.label}」，可再微调后保存`;
+        setTimeout(() => { saved.hidden = true; }, 2500);
+      }
+    });
+  }
+
+  const exportRulesBtn = document.getElementById('discipline-export-rules');
+  if (exportRulesBtn) {
+    exportRulesBtn.addEventListener('click', async () => {
+      const isPro = typeof isProLicense === 'function' ? await isProLicense() : false;
+      if (!isPro) {
+        if (typeof openLicenseUpgradeModal === 'function') openLicenseUpgradeModal({ reason: 'customRules' });
+        return;
+      }
+      exportDisciplineRuleTemplate();
+    });
+  }
+
+  const importRulesInput = document.getElementById('discipline-import-rules');
+  if (importRulesInput) {
+    importRulesInput.addEventListener('change', async () => {
+      const file = importRulesInput.files && importRulesInput.files[0];
+      importRulesInput.value = '';
+      if (!file) return;
+      const isPro = typeof isProLicense === 'function' ? await isProLicense() : false;
+      if (!isPro) {
+        if (typeof openLicenseUpgradeModal === 'function') openLicenseUpgradeModal({ reason: 'customRules' });
+        return;
+      }
+      try {
+        const data = JSON.parse(await file.text());
+        const rules = (data && data.rules) || data;
+        const picked = window.DisciplineEngine.pickProRuleFields(rules);
+        if (!Object.keys(picked).length) {
+          alert('未识别到规则字段');
+          return;
+        }
+        await saveDisciplineRules(picked);
+        await refreshDisciplineUI();
+        alert('已导入规则模板');
+      } catch (err) {
+        alert('导入失败：JSON 无效');
+      }
+    });
+  }
+
+  const cocreateBtn = document.getElementById('discipline-cocreate-rules');
+  if (cocreateBtn) {
+    cocreateBtn.addEventListener('click', async () => {
+      const msg = await buildRuleCocreateMessage();
+      try {
+        await navigator.clipboard.writeText(msg);
+        cocreateBtn.textContent = '已复制共创消息';
+        setTimeout(() => { cocreateBtn.textContent = '复制规则共创消息'; }, 1800);
+      } catch (e) {
+        prompt('复制以下共创消息发给作者：', msg);
+      }
+      if (typeof openLicenseUpgradeModal === 'function') {
+        const isPro = typeof isProLicense === 'function' ? await isProLicense() : false;
+        if (!isPro) openLicenseUpgradeModal({ reason: 'ruleCocreate' });
+      }
+    });
+  }
+
+  const rulesBlock = document.getElementById('discipline-rules-pro-block');
+  if (rulesBlock) {
+    rulesBlock.addEventListener('click', async (e) => {
+      if (!rulesBlock.classList.contains('is-locked')) return;
+      if (e.target.closest('button')) return;
+      if (typeof openLicenseUpgradeModal === 'function') {
+        openLicenseUpgradeModal({
+          reason: 'customRules',
+          detail: '你点到了 Pro 规则字段。Free 只能用系统模板；升级后可改冷静秒数、仓位/行业/情绪等——触达瞬间最适合决定要不要买约束力。'
+        });
+      }
     });
   }
 
@@ -1702,6 +2870,9 @@ if (typeof window !== 'undefined') {
   window.switchDisciplineTab = switchDisciplineTab;
   window.handlePriceMonitorAlertAction = handlePriceMonitorAlertAction;
   window.buildPriceMonitorAiPrompt = buildPriceMonitorAiPrompt;
+  window.buildPositionReevalAiPrompt = buildPositionReevalAiPrompt;
+  window.buildMonthlyInterceptionReport = buildMonthlyInterceptionReport;
+  window.loadDisciplineState = loadDisciplineState;
 }
 
 document.addEventListener('DOMContentLoaded', initDisciplineModule);

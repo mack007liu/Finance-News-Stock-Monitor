@@ -15,11 +15,15 @@
 
     <details id="stock-monitor" class="secondary-fold">
       <summary>价格监控（辅助）</summary>
-      <p class="secondary-fold-hint">Free 最多 3 只；Pro 不限。触及上涨/下跌阈值（含当日波动）会写入「告警」并提醒复盘；可一键问 AI。</p>
-      <input type="text" id="stock-symbol" placeholder="代码，如 AAPL">
+      <p class="secondary-fold-hint">辅助提醒（非主卖点）：Free 最多 3 只。破阈值会写入「告警」。大盘 ETF / 定投请标「长期核心仓」——只提醒当日异常波动，不再反复刷「相对成本已浮盈」。</p>
+      <input type="text" id="stock-symbol" placeholder="代码，如 AAPL / VOO">
       <input type="number" id="cost-price" placeholder="成本价 ($)" step="0.01">
       <input type="number" id="upper-threshold" placeholder="上涨提醒 (%)" value="5">
       <input type="number" id="lower-threshold" placeholder="下跌提醒 (%)" value="5">
+      <label class="monitor-core-label" for="monitor-hold-core">
+        <input type="checkbox" id="monitor-hold-core">
+        长期/定投核心仓（如 VOO 等大盘 ETF：关闭相对成本重复告警）
+      </label>
       <button id="add-stock">添加监控</button>
       <button id="refresh-prices" style="margin-left: 10px; background-color: #3498db;">刷新价格</button>
       <ul id="monitored-stocks"></ul>

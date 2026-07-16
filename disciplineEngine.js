@@ -44,6 +44,100 @@ const DISCIPLINE_SECTOR_OPTIONS = [
 ];
 
 /**
+ * 内置规则模板（仅 Pro 字段；门禁开关仍由用户自定）
+ * 与用户共建：可导出/导入同结构 JSON，作者可收录优质模板进下一版
+ */
+const DISCIPLINE_RULE_PRESETS = [
+  {
+    id: 'conservative',
+    label: '保守持仓',
+    blurb: '小仓位、长冷静、严情绪。适合长期持有、怕冲动加仓。',
+    rules: {
+      confirmCooldownSeconds: 30,
+      singlePositionCapPct: 12,
+      sectorCapPct: 25,
+      stopLossPct: -12,
+      takeProfitPct: 25,
+      emotionAlertThreshold: 3,
+      cooldownHours: 48,
+      afterHoursSizeWarningPct: 3,
+      averagingDownDropPct: -8,
+      revengeTradeCooldownMinutes: 60,
+      maxDailyTrades: 3,
+      pdtEnabled: true
+    }
+  },
+  {
+    id: 'swing',
+    label: '波段克制',
+    blurb: '中等仓位与冷静期。适合按计划波段、减少追涨。',
+    rules: {
+      confirmCooldownSeconds: 20,
+      singlePositionCapPct: 18,
+      sectorCapPct: 30,
+      stopLossPct: -15,
+      takeProfitPct: 20,
+      emotionAlertThreshold: 4,
+      cooldownHours: 24,
+      afterHoursSizeWarningPct: 5,
+      averagingDownDropPct: -10,
+      revengeTradeCooldownMinutes: 45,
+      maxDailyTrades: 4,
+      pdtEnabled: true
+    }
+  },
+  {
+    id: 'intraday',
+    label: '日内纪律',
+    blurb: '更紧的单日笔数与报复冷静。适合日内，但仍要求计划先行。',
+    rules: {
+      confirmCooldownSeconds: 15,
+      singlePositionCapPct: 15,
+      sectorCapPct: 28,
+      stopLossPct: -8,
+      takeProfitPct: 12,
+      emotionAlertThreshold: 3,
+      cooldownHours: 4,
+      afterHoursSizeWarningPct: 2,
+      averagingDownDropPct: -5,
+      revengeTradeCooldownMinutes: 90,
+      maxDailyTrades: 6,
+      pdtEnabled: true
+    }
+  }
+];
+
+function getDisciplineRulePreset(id) {
+  return DISCIPLINE_RULE_PRESETS.find((p) => p.id === id) || null;
+}
+
+function pickDisciplineProRuleFields(rules) {
+  const src = rules || {};
+  const out = {};
+  const keys = [
+    'confirmCooldownSeconds',
+    'singlePositionCapPct',
+    'sectorCapPct',
+    'stopLossPct',
+    'takeProfitPct',
+    'emotionAlertThreshold',
+    'cooldownHours',
+    'afterHoursSizeWarningPct',
+    'averagingDownDropPct',
+    'revengeTradeCooldownMinutes',
+    'maxDailyTrades',
+    'pdtAccountEquity',
+    'pdtLookbackTradingDays',
+    'isMarginAccount',
+    'pdtEnabled'
+  ];
+  keys.forEach((k) => {
+    if (Object.prototype.hasOwnProperty.call(src, k)) out[k] = src[k];
+  });
+  return out;
+}
+
+/**
  * 合并用户规则与默认值
  * @param {object} [userRules]
  * @returns {object}
@@ -785,6 +879,9 @@ const DisciplineEngineApi = {
   DEFAULT_RULES: DISCIPLINE_DEFAULT_RULES,
   MOTIVE_LABELS: DISCIPLINE_MOTIVE_LABELS,
   SECTOR_OPTIONS: DISCIPLINE_SECTOR_OPTIONS,
+  RULE_PRESETS: DISCIPLINE_RULE_PRESETS,
+  getRulePreset: getDisciplineRulePreset,
+  pickProRuleFields: pickDisciplineProRuleFields,
   getMergedRules: getDisciplineMergedRules,
   resolveSector: resolveDisciplineSector,
   hasKnownSector: hasDisciplineKnownSector,

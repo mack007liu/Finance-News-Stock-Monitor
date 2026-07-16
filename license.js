@@ -11,6 +11,7 @@ const LICENSE_SECRET = 'dx-discipline-executor-v1-manual-2026';
 
 const LICENSE_PRODUCT = 'DX7';
 const LICENSE_PRICE_LABEL = '$7.9/月';
+const LICENSE_PRICE_YEAR_LABEL = '$79/年';
 const LICENSE_FREE_MONITOR_LIMIT = 3;
 const LICENSE_FREE_AI_MONTHLY_LIMIT = 10;
 
@@ -407,24 +408,120 @@ function formatLicenseDate(ms) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function buildLicenseUpgradeModalHtml() {
+function normalizeUpgradeContext(context) {
+  if (!context) return null;
+  if (typeof context === 'string') return { reason: context, detail: '' };
+  return {
+    reason: String(context.reason || ''),
+    detail: String(context.detail || ''),
+    title: context.title ? String(context.title) : ''
+  };
+}
+
+function buildUpgradeContextBanner(ctx) {
+  if (!ctx || !ctx.reason) return '';
+  const map = {
+    customRules: {
+      title: '刚才触达了 Pro 规则能力',
+      body: 'Free 使用系统固定模板。升级后可把冷静秒数、仓位/行业上限、情绪阈值改成你的规则——刚才那次若按你的阈值，拦截/放行结果可能不同。'
+    },
+    ruleCocreate: {
+      title: '规则共创服务',
+      body: '开通后可把本月拦截报告 + 你的规则 JSON 发给作者，一起把阈值调成你愿意遵守的版本——买的是服务，不只是激活码。'
+    },
+    renewal: {
+      title: '续费前月报',
+      body: 'Pro 即将到期。下方「本月拦截价值」就是续费理由：门禁替你挡了多少次冲动。续费仍联系作者，新码按剩余天数叠加。'
+    },
+    reviewLong: {
+      title: '长周期复盘是 Pro 主权益',
+      body: 'Free 仅近 7 日。升级后可看 30/90 日违规曲线、年度成绩单，并复制周报——习惯改变要靠更长镜子。'
+    },
+    aiQuota: {
+      title: '复盘助手额度已用完',
+      body: 'Pro 不限次，且可多模型对比。适合每周用助手做纪律复盘，而不是偶尔试一次。'
+    },
+    aiMulti: {
+      title: '多模型对比属于 Pro',
+      body: 'Free 仅 1 个模型。升级后可同时对比 2–3 个模型的纪律建议。'
+    },
+    monitorQuota: {
+      title: '监控席位已满（次要权益）',
+      body: 'Pro 主权益仍是自定义规则与长复盘；监控不限只是附赠。若你主要需要盯价，也可以先删旧标的。'
+    },
+    priceAlert: {
+      title: '阈值告警后的复盘建议',
+      body: '升级 Pro 后可用不限次助手把「破阈值」变成标准复盘动作，并自定义更贴合你的规则。'
+    },
+    generic: {
+      title: '升级 Pro：买约束力，不是买行情',
+      body: '主权益 = 自定义规则 + 30/90 日行为复盘。监控不限与助手加量是附赠。'
+    }
+  };
+  const pack = map[ctx.reason] || map.generic;
+  const title = ctx.title || pack.title;
+  const body = ctx.detail || pack.body;
+  return `
+    <div class="license-context-banner" role="status">
+      <strong>${title}</strong>
+      <p>${body}</p>
+    </div>
+  `;
+}
+
+function buildLicenseContactMessage(plan, extras) {
+  const planLine = plan === 'year'
+    ? `套餐：年付 ${LICENSE_PRICE_YEAR_LABEL}（约合 $${(79 / 12).toFixed(1)}/月）`
+    : `套餐：月付 ${LICENSE_PRICE_LABEL}`;
+  const extra = extras || {};
+  const lines = [
+    extra.renewal ? '【续费申请】美股纪律执行器 Pro' : '【开通申请】美股纪律执行器 Pro',
+    planLine,
+    `邮箱：${LICENSE_CONTACT_EMAIL}`,
+    `微信：扫码添加「${LICENSE_CONTACT_WECHAT_NAME}」`,
+    extra.renewal
+      ? '备注：请续费 Pro，激活码发我（剩余天数请叠加）。'
+      : '备注：请开通 Pro，激活码发我。希望附赠一次规则共创（根据我的月报调阈值）。',
+    extra.monthReport ? '' : null,
+    extra.monthReport || null,
+    '（可直接复制整段发给作者）'
+  ].filter((x) => x != null);
+  return lines.join('\n');
+}
+
+function buildLicenseUpgradeModalHtml(context) {
   const wechatQr = chrome.runtime.getURL('assets/wechat-contact.png');
+  const ctx = normalizeUpgradeContext(context);
+  const banner = buildUpgradeContextBanner(ctx || { reason: 'generic' });
   return `
     <div id="license-modal" class="license-modal" role="dialog" aria-modal="true" aria-labelledby="license-modal-title">
       <div class="license-modal-backdrop" data-license-close="1"></div>
       <div class="license-modal-card">
         <button type="button" class="license-modal-x" data-license-close="1" aria-label="关闭">×</button>
-        <h2 id="license-modal-title">升级 Pro · ${LICENSE_PRICE_LABEL}</h2>
-        <p class="license-modal-lead">把纪律执行器调成你的规则，并看清 30/90 日行为曲线。监控不限只是附赠。</p>
+        <h2 id="license-modal-title">升级 Pro · 自定义规则 + 长复盘</h2>
+        <p class="license-modal-lead">付费买的是约束力、行为镜子与规则共创服务，不是行情席位。监控不限只是附赠。</p>
+        ${banner}
         <ul class="license-value-list">
-          <li><strong>自定义规则模板</strong>：冷静秒数、仓位/行业上限、情绪阈值等</li>
-          <li><strong>长周期复盘</strong>：30/90 日趋势、强制突破标红、复制周报</li>
-          <li><strong>复盘助手</strong>：不限次 + 多模型对比（Free 每月 ${LICENSE_FREE_AI_MONTHLY_LIMIT} 次、仅 1 模型）</li>
-          <li><strong>价格监控不限</strong>（次要）</li>
+          <li><strong>主权益 · 自定义规则</strong>：冷静秒数、仓位/行业上限、情绪阈值等改成你的模板；可导出/导入与社区共建</li>
+          <li><strong>主权益 · 长周期复盘</strong>：30/90 日违规曲线、年度成绩单、强制突破标红、复制周报</li>
+          <li><strong>服务 · 规则共创</strong>：开通/续费时可把月报+规则发给作者，一起调阈值（卖服务，不只卖码）</li>
+          <li><strong>附赠 · 复盘助手</strong>：不限次 + 多模型（Free ${LICENSE_FREE_AI_MONTHLY_LIMIT} 次 / 1 模型）</li>
+          <li><strong>附赠 · 价格监控不限</strong>（辅助提醒，非主卖点）</li>
         </ul>
+        <div class="license-price-row">
+          <div class="license-price-card active" data-plan="month">
+            <strong>月付</strong>
+            <span>${LICENSE_PRICE_LABEL}</span>
+          </div>
+          <div class="license-price-card" data-plan="year">
+            <strong>年付</strong>
+            <span>${LICENSE_PRICE_YEAR_LABEL}</span>
+            <em>约省 2 个月</em>
+          </div>
+        </div>
         <div class="license-contact-box">
           <h3 class="license-contact-title">联系作者开通</h3>
-          <p class="license-contact-lead">请通过以下方式联系作者开通 Pro（${LICENSE_PRICE_LABEL}）。开通后你会收到激活码，在下方粘贴即可。</p>
+          <p class="license-contact-lead">扫码或发邮件，复制下方模板可减少来回沟通。开通后粘贴激活码即可。</p>
           <ul class="license-contact-list">
             <li>
               <span class="license-contact-label">邮箱</span>
@@ -434,13 +531,18 @@ function buildLicenseUpgradeModalHtml() {
           <div class="license-wechat-qr-wrap">
             <p class="license-contact-label">微信（扫码添加 · ${LICENSE_CONTACT_WECHAT_NAME}）</p>
             <img src="${wechatQr}" alt="微信联系二维码 ${LICENSE_CONTACT_WECHAT_NAME}" class="license-wechat-qr">
-            <p class="license-contact-hint">用微信扫一扫添加好友，备注「美股纪律执行器 Pro」。</p>
+          </div>
+          <div class="license-msg-template">
+            <label for="license-msg-preview">开通消息模板（可编辑后复制）</label>
+            <textarea id="license-msg-preview" rows="5">${buildLicenseContactMessage('month')}</textarea>
+            <button type="button" id="license-copy-msg" class="license-copy-msg">复制开通消息</button>
+            <span id="license-copy-hint" class="license-redeem-hint" hidden></span>
           </div>
         </div>
         <ol class="license-steps">
-          <li>邮件或扫码添加微信，联系作者开通 Pro</li>
+          <li>复制模板 → 微信扫码或发邮件联系作者</li>
           <li>收到激活码后，在下方粘贴并激活</li>
-          <li>续费同样联系作者；新码按剩余天数叠加</li>
+          <li>续费同样联系；新码按剩余天数叠加（年付请备注「年付」）</li>
         </ol>
         <div class="license-redeem">
           <label for="license-code-input">激活码</label>
@@ -450,7 +552,7 @@ function buildLicenseUpgradeModalHtml() {
           </div>
           <p id="license-redeem-hint" class="license-redeem-hint"></p>
         </div>
-        <p class="license-modal-note">本机激活：续费按码内剩余天数叠加。本地 entitlement 带签名，防止直接改存储解锁。若曾用旧版无签名 Pro，请重新激活一次。</p>
+        <p class="license-modal-note">离线软授权：防误改存储，非绝对 DRM。不构成投资建议。</p>
       </div>
     </div>
   `;
@@ -461,15 +563,72 @@ function closeLicenseUpgradeModal() {
   if (el) el.remove();
 }
 
-async function openLicenseUpgradeModal() {
+async function openLicenseUpgradeModal(context) {
   closeLicenseUpgradeModal();
+  const ctx = normalizeUpgradeContext(context) || { reason: 'generic' };
+  let monthReportLine = '';
+  try {
+    if (typeof buildMonthlyInterceptionReport === 'function' && typeof loadDisciplineState === 'function') {
+      const state = await loadDisciplineState();
+      const report = buildMonthlyInterceptionReport(state.trades, state.alerts);
+      monthReportLine = [
+        `—— 本月拦截价值（${report.monthLabel}）——`,
+        `critical ${report.critical} · 强制突破 ${report.forced} · 价格阈值 ${report.priceHits} · 成交 ${report.tradeCount}`,
+        report.verdict
+      ].join('\n');
+    }
+  } catch (e) { /* ignore */ }
+
   const wrap = document.createElement('div');
-  wrap.innerHTML = buildLicenseUpgradeModalHtml();
+  wrap.innerHTML = buildLicenseUpgradeModalHtml(ctx);
   document.body.appendChild(wrap.firstElementChild);
 
   document.querySelectorAll('[data-license-close]').forEach((el) => {
     el.addEventListener('click', closeLicenseUpgradeModal);
   });
+
+  const msgExtras = {
+    renewal: ctx.reason === 'renewal',
+    monthReport: (ctx.reason === 'renewal' || ctx.reason === 'ruleCocreate') ? monthReportLine : ''
+  };
+  if (ctx.detail && ctx.reason === 'renewal' && !msgExtras.monthReport) {
+    msgExtras.monthReport = ctx.detail;
+  }
+
+  let selectedPlan = 'month';
+  const preview = document.getElementById('license-msg-preview');
+  if (preview) preview.value = buildLicenseContactMessage(selectedPlan, msgExtras);
+
+  document.querySelectorAll('.license-price-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      selectedPlan = card.getAttribute('data-plan') || 'month';
+      document.querySelectorAll('.license-price-card').forEach((c) => c.classList.remove('active'));
+      card.classList.add('active');
+      if (preview) preview.value = buildLicenseContactMessage(selectedPlan, msgExtras);
+    });
+  });
+
+  const copyBtn = document.getElementById('license-copy-msg');
+  const copyHint = document.getElementById('license-copy-hint');
+  if (copyBtn && preview) {
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(preview.value);
+        if (copyHint) {
+          copyHint.hidden = false;
+          copyHint.className = 'license-redeem-hint ok';
+          copyHint.textContent = '已复制，可粘贴到微信或邮件';
+        }
+      } catch (e) {
+        preview.select();
+        if (copyHint) {
+          copyHint.hidden = false;
+          copyHint.className = 'license-redeem-hint err';
+          copyHint.textContent = '复制失败，请手动全选复制';
+        }
+      }
+    });
+  }
 
   const input = document.getElementById('license-code-input');
   const hint = document.getElementById('license-redeem-hint');
@@ -518,13 +677,17 @@ async function refreshLicenseUi() {
   const aiQuota = document.getElementById('license-ai-quota');
   if (badge) {
     if (status.isPro) {
-      badge.textContent = `Pro · 至 ${formatLicenseDate(status.expiresAt)}`;
+      const daysLeft = Math.ceil((Number(status.expiresAt) - Date.now()) / (24 * 60 * 60 * 1000));
+      badge.textContent = daysLeft <= 14 && daysLeft > 0
+        ? `Pro · ${daysLeft} 天后到期`
+        : `Pro · 至 ${formatLicenseDate(status.expiresAt)}`;
       badge.className = 'license-badge pro';
     } else {
       badge.textContent = status.invalidLicense ? 'Free（许可无效）' : 'Free';
       badge.className = 'license-badge free';
     }
   }
+  updateLicenseRenewalBanner(status);
   if (quota) {
     chrome.storage.sync.get('monitoredStocks', (data) => {
       const n = (data.monitoredStocks || []).length;
@@ -564,6 +727,44 @@ async function refreshLicenseUi() {
   }
 }
 
+async function updateLicenseRenewalBanner(status) {
+  let bar = document.getElementById('license-renewal-banner');
+  const host = document.getElementById('license-bar');
+  if (!host) return;
+  const daysLeft = status && status.isPro
+    ? Math.ceil((Number(status.expiresAt) - Date.now()) / (24 * 60 * 60 * 1000))
+    : null;
+  const show = daysLeft != null && daysLeft > 0 && daysLeft <= 14;
+  if (!show) {
+    if (bar) bar.remove();
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'license-renewal-banner';
+    bar.className = 'license-renewal-banner';
+    host.insertAdjacentElement('afterend', bar);
+  }
+  let detail = `Pro 还有 ${daysLeft} 天到期。续费前看一眼本月拦截价值——买的是约束力服务。`;
+  try {
+    if (typeof loadDisciplineState === 'function' && typeof buildMonthlyInterceptionReport === 'function') {
+      const state = await loadDisciplineState();
+      const report = buildMonthlyInterceptionReport(state.trades, state.alerts);
+      detail = `Pro ${daysLeft} 天后到期 · 本月 critical ${report.critical} / 强制突破 ${report.forced} / 阈值 ${report.priceHits}。${report.verdict}`;
+    }
+  } catch (e) { /* ignore */ }
+  bar.innerHTML = '';
+  const span = document.createElement('span');
+  span.textContent = detail;
+  const btn = document.createElement('button');
+  btn.type = 'button';
+  btn.id = 'license-renewal-btn';
+  btn.textContent = '续费 · 带月报联系';
+  btn.onclick = () => openLicenseUpgradeModal({ reason: 'renewal', detail });
+  bar.appendChild(span);
+  bar.appendChild(btn);
+}
+
 function initLicenseUi() {
   const host = document.getElementById('license-bar');
   if (!host) return;
@@ -571,10 +772,10 @@ function initLicenseUi() {
     <span id="license-badge" class="license-badge free">…</span>
     <span id="license-monitor-quota" class="license-quota"></span>
     <span id="license-ai-quota" class="license-quota"></span>
-    <button type="button" id="license-upgrade-btn" class="license-upgrade-btn">升级 Pro · ${LICENSE_PRICE_LABEL}</button>
+    <button type="button" id="license-upgrade-btn" class="license-upgrade-btn">升级 Pro · 规则+长复盘</button>
   `;
   document.getElementById('license-upgrade-btn').addEventListener('click', () => {
-    openLicenseUpgradeModal();
+    openLicenseUpgradeModal({ reason: 'generic' });
   });
   refreshLicenseUi();
 }
@@ -583,6 +784,7 @@ if (typeof window !== 'undefined') {
   window.LICENSE_FREE_MONITOR_LIMIT = LICENSE_FREE_MONITOR_LIMIT;
   window.LICENSE_FREE_AI_MONTHLY_LIMIT = LICENSE_FREE_AI_MONTHLY_LIMIT;
   window.LICENSE_PRICE_LABEL = LICENSE_PRICE_LABEL;
+  window.LICENSE_PRICE_YEAR_LABEL = LICENSE_PRICE_YEAR_LABEL;
   window.LICENSE_PRO_RULE_KEYS = LICENSE_PRO_RULE_KEYS;
   window.getLicenseStatus = getLicenseStatus;
   window.getLicenseFeatures = getLicenseFeatures;

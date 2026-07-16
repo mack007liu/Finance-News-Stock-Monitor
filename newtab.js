@@ -30,6 +30,23 @@ function calcPnlPct(currentPrice, costPrice) {
   return ((currentPrice - cost) / cost) * 100;
 }
 
+/** 常见大盘/行业 ETF：默认建议标为长期核心仓 */
+const CORE_ETF_SYMBOLS = {
+  SPY: 1, VOO: 1, IVV: 1, VTI: 1, QQQ: 1, DIA: 1, IWM: 1,
+  VEA: 1, VWO: 1, VXUS: 1, EFA: 1, EEM: 1,
+  AGG: 1, BND: 1, TLT: 1, IEF: 1,
+  XLK: 1, XLV: 1, XLF: 1, XLE: 1, XLI: 1, XLY: 1, XLP: 1, XLU: 1, XLB: 1, XLRE: 1, XLC: 1,
+  SCHD: 1, VIG: 1, VYM: 1, VT: 1
+};
+
+function isLikelyCoreEtf(symbol) {
+  return !!CORE_ETF_SYMBOLS[normalizeStockSymbol(symbol)];
+}
+
+function normalizeHoldMode(mode) {
+  return mode === 'core' ? 'core' : 'active';
+}
+
 function isMarketOpen() {
   try {
     const parts = new Intl.DateTimeFormat('en-US', {
@@ -527,6 +544,7 @@ async function ensureStockMonitoredFromDiscipline(trade) {
       upperThreshold: 5,
       lowerThreshold: 5,
       currentPrice: costPrice != null ? costPrice : 0,
+      holdMode: isLikelyCoreEtf(symbol) ? 'core' : 'active',
       addedDate: new Date().toISOString(),
       source: 'discipline'
     });
@@ -571,6 +589,8 @@ async function addStockMonitor() {
   const costPrice = parseFloat(document.getElementById('cost-price').value);
   const upperThreshold = parseFloat(document.getElementById('upper-threshold').value);
   const lowerThreshold = parseFloat(document.getElementById('lower-threshold').value);
+  const holdCoreEl = document.getElementById('monitor-hold-core');
+  const holdMode = holdCoreEl && holdCoreEl.checked ? 'core' : 'active';
 
   if (!isValidStockSymbol(symbol)) {
     alert('请输入有效股票代码（1–12 位字母/数字，可含 . ^）');
@@ -621,7 +641,9 @@ async function addStockMonitor() {
       }
       if (!gate.ok) {
         alert(gate.message);
-        if (typeof openLicenseUpgradeModal === 'function') openLicenseUpgradeModal();
+        if (typeof openLicenseUpgradeModal === 'function') {
+          openLicenseUpgradeModal({ reason: 'monitorQuota' });
+        }
         return;
       }
 
@@ -634,6 +656,7 @@ async function addStockMonitor() {
           upperThreshold,
           lowerThreshold,
           currentPrice,
+          holdMode,
           addedDate: new Date().toISOString()
         });
 
@@ -643,14 +666,18 @@ async function addStockMonitor() {
           const profitLoss = ((currentPrice - costPrice) / costPrice) * 100;
           const profitLossText =
             profitLoss >= 0 ? `+${profitLoss.toFixed(2)}%` : `${profitLoss.toFixed(2)}%`;
+          const modeHint = holdMode === 'core'
+            ? '\n模式：长期核心仓（不刷相对成本告警）'
+            : '\n模式：主动盯仓（相对成本穿越触发）';
           alert(
-            `已添加 ${symbol}\n成本 $${costPrice.toFixed(2)} · 现价 $${currentPrice.toFixed(2)} · ${profitLossText}`
+            `已添加 ${symbol}\n成本 $${costPrice.toFixed(2)} · 现价 $${currentPrice.toFixed(2)} · ${profitLossText}${modeHint}`
           );
 
           document.getElementById('stock-symbol').value = '';
           document.getElementById('cost-price').value = '';
           document.getElementById('upper-threshold').value = '5';
           document.getElementById('lower-threshold').value = '5';
+          if (holdCoreEl) holdCoreEl.checked = false;
         });
       } else {
         alert(`无法获取 ${symbol} 现价，请检查代码后重试`);
@@ -729,9 +756,11 @@ function updateMonitoredStocksList() {
         })()
         : 'P&L: Calculating...';
 
+      const holdMode = normalizeHoldMode(stock.holdMode);
       const stockInfo = document.createElement('div');
       stockInfo.innerHTML = `
-        <strong>${escapeHtml(sym)}</strong> - Cost Price: ${escapeHtml(costText)}<br>
+        <strong>${escapeHtml(sym)}</strong> - Cost Price: ${escapeHtml(costText)}
+        <span class="monitor-hold-badge ${holdMode === 'core' ? 'core' : 'active'}">${holdMode === 'core' ? '长期核心' : '主动盯仓'}</span><br>
         <span id="current-price-${escapeHtml(sym)}" style="font-weight: bold; color: #2c3e50;">${initialPriceHtml}</span><br>
         <span id="profit-loss-${escapeHtml(sym)}" style="font-weight: bold;">${escapeHtml(initialPnl)}</span><br>
         Upper: ${escapeHtml(String(upper))}% | Lower: ${escapeHtml(String(lower))}%${
@@ -739,8 +768,14 @@ function updateMonitoredStocksList() {
             ? ` · 当日 ${Number(stock.dayChangePct) >= 0 ? '+' : ''}${Number(stock.dayChangePct).toFixed(2)}%`
             : ''
         }<br>
-        <small>Added: ${escapeHtml(added)}</small>
+        <small>Added: ${escapeHtml(added)}${holdMode === 'core' ? ' · 核心仓：不刷相对成本告警' : ' · 成本告警：穿越触发'}</small>
       `;
+
+      const modeButton = document.createElement('button');
+      modeButton.type = 'button';
+      modeButton.className = 'monitor-hold-toggle';
+      modeButton.textContent = holdMode === 'core' ? '改为主动盯仓' : '标为长期核心';
+      modeButton.addEventListener('click', () => toggleMonitorHoldMode(sym));
 
       const removeButton = document.createElement('button');
       removeButton.type = 'button';
@@ -756,6 +791,7 @@ function updateMonitoredStocksList() {
       removeButton.addEventListener('click', () => removeStockMonitor(sym));
 
       li.appendChild(stockInfo);
+      li.appendChild(modeButton);
       li.appendChild(removeButton);
       ul.appendChild(li);
     });
@@ -784,6 +820,30 @@ function removeStockMonitor(symbol) {
       updateMonitoredStocksList();
     });
   });
+}
+
+function toggleMonitorHoldMode(symbol) {
+  const sym = normalizeStockSymbol(symbol);
+  if (!isValidStockSymbol(sym)) return;
+  chrome.storage.sync.get('monitoredStocks', (data) => {
+    const monitoredStocks = data.monitoredStocks || [];
+    const row = monitoredStocks.find((s) => normalizeStockSymbol(s.symbol) === sym);
+    if (!row) return;
+    row.holdMode = normalizeHoldMode(row.holdMode) === 'core' ? 'active' : 'core';
+    chrome.storage.sync.set({ monitoredStocks }, () => {
+      updateMonitoredStocksList();
+    });
+  });
+}
+
+function syncHoldCoreCheckboxFromSymbol() {
+  const input = document.getElementById('stock-symbol');
+  const box = document.getElementById('monitor-hold-core');
+  if (!input || !box) return;
+  const sym = normalizeStockSymbol(input.value);
+  if (isValidStockSymbol(sym) && isLikelyCoreEtf(sym)) {
+    box.checked = true;
+  }
 }
 
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
@@ -822,6 +882,12 @@ document.addEventListener('DOMContentLoaded', () => {
 
   const addBtn = document.getElementById('add-stock');
   if (addBtn) addBtn.addEventListener('click', addStockMonitor);
+
+  const symbolInput = document.getElementById('stock-symbol');
+  if (symbolInput) {
+    symbolInput.addEventListener('change', syncHoldCoreCheckboxFromSymbol);
+    symbolInput.addEventListener('blur', syncHoldCoreCheckboxFromSymbol);
+  }
 
   const refreshBtn = document.getElementById('refresh-prices');
   if (refreshBtn) {

@@ -1,7 +1,8 @@
-// 纪律检测：美东时区工具（America/New_York）
+// 纪律检测：市场时区工具（美股 America/New_York / 沪深 Asia/Shanghai）
 // 注意：不要复用 newtab.js 里基于本地时区的 isMarketOpen()
 
 const DISCIPLINE_NY_TZ = 'America/New_York';
+const DISCIPLINE_CN_TZ = 'Asia/Shanghai';
 
 /**
  * 获取指定时间戳在美东时区的年月日时分
@@ -142,6 +143,156 @@ function isSameDisciplineNyDay(aMs, bMs) {
   return getDisciplineNyTradingDayKey(aMs) === getDisciplineNyTradingDayKey(bMs);
 }
 
+// —— 沪深（Asia/Shanghai）——
+
+function getDisciplineTzParts(timestampMs, timeZone) {
+  const dtf = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    weekday: 'short'
+  });
+  const parts = dtf.formatToParts(new Date(timestampMs));
+  const map = {};
+  parts.forEach((p) => {
+    if (p.type !== 'literal') map[p.type] = p.value;
+  });
+  let hour = parseInt(map.hour, 10);
+  if (hour === 24) hour = 0;
+  return {
+    year: parseInt(map.year, 10),
+    month: parseInt(map.month, 10),
+    day: parseInt(map.day, 10),
+    hour,
+    minute: parseInt(map.minute, 10),
+    weekday: map.weekday
+  };
+}
+
+function getDisciplineCnParts(timestampMs) {
+  return getDisciplineTzParts(timestampMs, DISCIPLINE_CN_TZ);
+}
+
+function getDisciplineCnTradingDayKey(timestampMs) {
+  const p = getDisciplineCnParts(timestampMs);
+  const mm = String(p.month).padStart(2, '0');
+  const dd = String(p.day).padStart(2, '0');
+  return `${p.year}-${mm}-${dd}`;
+}
+
+function getDisciplineCnDayUtcNoonMs(timestampMs) {
+  const p = getDisciplineCnParts(timestampMs);
+  return Date.UTC(p.year, p.month - 1, p.day, 12, 0, 0);
+}
+
+function getDisciplineCnCalendarDaysBetween(aMs, bMs) {
+  const a = getDisciplineCnDayUtcNoonMs(aMs);
+  const b = getDisciplineCnDayUtcNoonMs(bMs);
+  return Math.round((b - a) / (24 * 60 * 60 * 1000));
+}
+
+function isWithinDisciplineCnCalendarDays(aMs, bMs, windowDays) {
+  return Math.abs(getDisciplineCnCalendarDaysBetween(aMs, bMs)) <= windowDays;
+}
+
+function isDisciplineCnWeekend(timestampMs) {
+  const wd = getDisciplineCnParts(timestampMs).weekday;
+  return wd === 'Sat' || wd === 'Sun';
+}
+
+function isDisciplineCnTradingDay(timestampMs) {
+  return !isDisciplineCnWeekend(timestampMs);
+}
+
+function getDisciplineCnLookbackTradingDayKeys(asOfMs, count) {
+  const keys = new Set();
+  if (!count || count <= 0) return keys;
+  let cursor = getDisciplineCnDayUtcNoonMs(asOfMs);
+  const maxSteps = count * 3 + 14;
+  for (let i = 0; i < maxSteps && keys.size < count; i++) {
+    if (isDisciplineCnTradingDay(cursor)) {
+      keys.add(getDisciplineCnTradingDayKey(cursor));
+    }
+    cursor -= 24 * 60 * 60 * 1000;
+  }
+  return keys;
+}
+
+/** 沪深：上午 9:30–11:30 / 下午 13:00–15:00 为 regular；其余为 afterHours */
+function detectDisciplineCnMarketSession(timestampMs) {
+  const ts = timestampMs == null ? Date.now() : timestampMs;
+  const p = getDisciplineCnParts(ts);
+  const mins = p.hour * 60 + p.minute;
+  const amStart = 9 * 60 + 30;
+  const amEnd = 11 * 60 + 30;
+  const pmStart = 13 * 60;
+  const pmEnd = 15 * 60;
+  if ((mins >= amStart && mins < amEnd) || (mins >= pmStart && mins < pmEnd)) return 'regular';
+  return 'afterHours';
+}
+
+function isSameDisciplineCnDay(aMs, bMs) {
+  return getDisciplineCnTradingDayKey(aMs) === getDisciplineCnTradingDayKey(bMs);
+}
+
+/**
+ * 按市场返回统一时区 API（供引擎按标的路由）
+ * @param {'us'|'cn'} market
+ */
+function getDisciplineTimeApiForMarket(market) {
+  if (market === 'cn') {
+    const api = {
+      getTradingDayKey: getDisciplineCnTradingDayKey,
+      getDayUtcNoonMs: getDisciplineCnDayUtcNoonMs,
+      getCalendarDaysBetween: getDisciplineCnCalendarDaysBetween,
+      isWithinCalendarDays: isWithinDisciplineCnCalendarDays,
+      isWeekend: isDisciplineCnWeekend,
+      isTradingDay: isDisciplineCnTradingDay,
+      getLookbackTradingDayKeys: getDisciplineCnLookbackTradingDayKeys,
+      detectMarketSession: detectDisciplineCnMarketSession,
+      isSameDay: isSameDisciplineCnDay,
+      TZ: DISCIPLINE_CN_TZ,
+      market: 'cn'
+    };
+    // 兼容引擎旧方法名（按市场路由后仍调用 getNy*）
+    api.getNyTradingDayKey = api.getTradingDayKey;
+    api.getNyDayUtcNoonMs = api.getDayUtcNoonMs;
+    api.getNyCalendarDaysBetween = api.getCalendarDaysBetween;
+    api.isWithinNyCalendarDays = api.isWithinCalendarDays;
+    api.isNyWeekend = api.isWeekend;
+    api.isNyTradingDay = api.isTradingDay;
+    api.getNyLookbackTradingDayKeys = api.getLookbackTradingDayKeys;
+    api.isSameNyDay = api.isSameDay;
+    return api;
+  }
+  const api = {
+    getTradingDayKey: getDisciplineNyTradingDayKey,
+    getDayUtcNoonMs: getDisciplineNyDayUtcNoonMs,
+    getCalendarDaysBetween: getDisciplineNyCalendarDaysBetween,
+    isWithinCalendarDays: isWithinDisciplineNyCalendarDays,
+    isWeekend: isDisciplineNyWeekend,
+    isTradingDay: isDisciplineNyTradingDay,
+    getLookbackTradingDayKeys: getDisciplineNyLookbackTradingDayKeys,
+    detectMarketSession: detectDisciplineMarketSession,
+    isSameDay: isSameDisciplineNyDay,
+    TZ: DISCIPLINE_NY_TZ,
+    market: 'us'
+  };
+  api.getNyTradingDayKey = api.getTradingDayKey;
+  api.getNyDayUtcNoonMs = api.getDayUtcNoonMs;
+  api.getNyCalendarDaysBetween = api.getCalendarDaysBetween;
+  api.isWithinNyCalendarDays = api.isWithinCalendarDays;
+  api.isNyWeekend = api.isWeekend;
+  api.isNyTradingDay = api.isTradingDay;
+  api.getNyLookbackTradingDayKeys = api.getLookbackTradingDayKeys;
+  api.isSameNyDay = api.isSameDay;
+  return api;
+}
+
 const DisciplineTimeApi = {
   getNyParts: getDisciplineNyParts,
   getNyTradingDayKey: getDisciplineNyTradingDayKey,
@@ -153,7 +304,19 @@ const DisciplineTimeApi = {
   getNyLookbackTradingDayKeys: getDisciplineNyLookbackTradingDayKeys,
   detectMarketSession: detectDisciplineMarketSession,
   isSameNyDay: isSameDisciplineNyDay,
-  NY_TZ: DISCIPLINE_NY_TZ
+  NY_TZ: DISCIPLINE_NY_TZ,
+  getCnParts: getDisciplineCnParts,
+  getCnTradingDayKey: getDisciplineCnTradingDayKey,
+  getCnDayUtcNoonMs: getDisciplineCnDayUtcNoonMs,
+  getCnCalendarDaysBetween: getDisciplineCnCalendarDaysBetween,
+  isWithinCnCalendarDays: isWithinDisciplineCnCalendarDays,
+  isCnWeekend: isDisciplineCnWeekend,
+  isCnTradingDay: isDisciplineCnTradingDay,
+  getCnLookbackTradingDayKeys: getDisciplineCnLookbackTradingDayKeys,
+  detectCnMarketSession: detectDisciplineCnMarketSession,
+  isSameCnDay: isSameDisciplineCnDay,
+  CN_TZ: DISCIPLINE_CN_TZ,
+  getTimeApiForMarket: getDisciplineTimeApiForMarket
 };
 
 if (typeof window !== 'undefined') {

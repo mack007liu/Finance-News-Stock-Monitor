@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "美股纪律执行器",
-  "version": "1.7.6",
-  "description": "美股纪律执行器：计划门禁落账；通过/告警均可 AI 再评估；Pro=规则+长复盘",
+  "name": "纪律执行器（美股 / 沪深 ETF）",
+  "version": "1.9.2",
+  "description": "美股与沪深 ETF 分市场纪律执行：计划门禁落账；通过/告警均可 AI 再评估；Pro=规则+长复盘",
   "permissions": [
     "storage",
     "alarms",
@@ -15,6 +15,10 @@
     "https://api.allorigins.win/*",
     "https://stooq.com/*",
     "https://search-api-web.eastmoney.com/*",
+    "https://push2.eastmoney.com/*",
+    "https://qt.gtimg.cn/*",
+    "https://gitee.com/*",
+    "https://raw.giteeusercontent.com/*",
     "https://api.deepseek.com/*",
     "https://generativelanguage.googleapis.com/*",
     "https://api.openai.com/*",
@@ -28,7 +32,7 @@
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "美股纪律执行器"
+    "default_title": "纪律执行器"
   },
   "icons": {
     "16": "icon16.png",

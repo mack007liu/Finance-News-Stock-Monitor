@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>社区交流 · 纪律执行器</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="community-page">
+  <header class="community-header">
+    <h1>社区交流</h1>
+    <p class="community-lead">微信群全球华人共用。下载安装、分享与评论按国内 / 国外双路径；交流内容保留在对应平台，便于沉淀与后续分析。</p>
+    <p class="community-disclaimer" id="community-disclaimer"></p>
+  </header>
+
+  <section class="community-wechat-block" id="community-wechat-block">
+    <h2>微信交流群（全球华人）</h2>
+    <p class="community-wechat-name" id="community-wechat-name"></p>
+    <p class="community-wechat-tip" id="community-wechat-tip"></p>
+    <p class="community-wechat-expired" id="community-wechat-expired" hidden>当前群邀请码可能已过期。点击下方「刷新二维码」获取最新码，或联系作者获取新码。</p>
+    <div class="community-wechat-qr-wrap">
+      <img id="community-wechat-qr" class="community-wechat-qr" alt="微信群二维码" width="240" height="240">
+    </div>
+    <p class="community-wechat-refresh">
+      <button type="button" id="community-refresh-qr" class="discipline-range-btn">🔄 刷新二维码</button>
+      <span id="community-refresh-status" class="community-refresh-status"></span>
+    </p>
+  </section>
+
+  <h2 class="community-section-title">外链社区 · 安装 / 分享 / 评论</h2>
+  <div class="community-region-switch" role="tablist" aria-label="社区区域">
+    <button type="button" class="community-region-btn active" data-region="cn" role="tab" aria-selected="true">国内</button>
+    <button type="button" class="community-region-btn" data-region="intl" role="tab" aria-selected="false">International</button>
+  </div>
+
+  <section class="community-panel" id="community-panel" aria-live="polite"></section>
+
+  <section class="community-analytics-block">
+    <details>
+      <summary>本机社区行为记录（供作者/自用分析）</summary>
+      <p class="community-analytics-hint">点击安装 / 分享 / 评论时会在本机记一条事件，不会自动上传。可导出 JSON 后自行统计。</p>
+      <div class="community-analytics-tools">
+        <button type="button" id="community-export-events" class="discipline-range-btn">导出事件 JSON</button>
+        <button type="button" id="community-clear-events" class="discipline-range-btn">清空本机记录</button>
+        <span id="community-events-count" class="community-events-count"></span>
+      </div>
+    </details>
+  </section>
+
+  <footer class="community-footer">
+    <a href="newtab.html">返回工作台</a>
+    <span class="app-footer-sep">·</span>
+    <a href="privacy.html">隐私政策</a>
+  </footer>
+
+  <script src="communityLinks.js"></script>
+  <script src="community.js"></script>
+</body>
+</html>

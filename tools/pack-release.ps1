@@ -28,8 +28,13 @@ $includeFiles = @(
   'discipline.js',
   'disciplineEngine.js',
   'disciplineTime.js',
+  'disciplineMarket.js',
+  'communityLinks.js',
+  'community.js',
+  'community.html',
   'aiAssistant.js',
   'symbolSectorMap.json',
+  'cnEtfMeta.json',
   'privacy.html',
   'PRIVACY.md',
   'RELEASE.md',
@@ -54,6 +59,9 @@ New-Item -ItemType Directory -Path $assetsDst | Out-Null
 $wechatQr = Join-Path $assetsSrc 'wechat-contact.png'
 if (-not (Test-Path $wechatQr)) { throw 'Missing assets/wechat-contact.png' }
 Copy-Item $wechatQr (Join-Path $assetsDst 'wechat-contact.png')
+$groupQr = Join-Path $assetsSrc 'wechat-group-qr.png'
+if (-not (Test-Path $groupQr)) { throw 'Missing assets/wechat-group-qr.png' }
+Copy-Item $groupQr (Join-Path $assetsDst 'wechat-group-qr.png')
 # 收款码已改为联系作者开通，不打入 pay-*.png
 
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }

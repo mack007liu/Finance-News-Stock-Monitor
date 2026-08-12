@@ -1,7 +1,41 @@
 // MV3 service worker：行情轮询 + 阈值通知（不依赖新标签页常开）
+try {
+  importScripts('disciplineTime.js', 'disciplineMarket.js', 'disciplineEngine.js');
+} catch (e) {
+  console.warn('BG: failed to load discipline engine', e);
+}
 
 const BG_LICENSE_SECRET = 'dx-discipline-executor-v1-manual-2026';
 const BG_FREE_MONITOR_LIMIT = 3;
+
+function bgMarketApi() {
+  return (typeof self !== 'undefined' && self.DisciplineMarket) || null;
+}
+
+function bgNormalizeSymbol(raw) {
+  const m = bgMarketApi();
+  if (m && m.normalizeSymbol) return m.normalizeSymbol(raw);
+  return String(raw || '').trim().toUpperCase();
+}
+
+function bgIsFetchable(symbol) {
+  const m = bgMarketApi();
+  if (m && m.isValidSymbol) return m.isValidSymbol(symbol);
+  return /^[A-Z0-9.^]{1,12}$/.test(String(symbol || ''));
+}
+
+function bgDetectMarket(symbol) {
+  const m = bgMarketApi();
+  if (m && m.detectMarket) return m.detectMarket(symbol);
+  return 'us';
+}
+
+function bgShouldStooq(symbol) {
+  const m = bgMarketApi();
+  if (!m || !m.getPack) return true;
+  const pack = m.getPack(m.detectMarket(symbol));
+  return !!(pack && pack.features && pack.features.stooqFallback);
+}
 
 function ensureAlarms() {
   chrome.alarms.create('realtimeStockUpdate', { periodInMinutes: 1 });
@@ -11,10 +45,12 @@ function ensureAlarms() {
 
 chrome.runtime.onInstalled.addListener(() => {
   ensureAlarms();
+  cleanCorruptDisciplineAlerts();
 });
 
 chrome.runtime.onStartup.addListener(() => {
   ensureAlarms();
+  cleanCorruptDisciplineAlerts();
 });
 
 function storageGet(keys, area) {
@@ -46,20 +82,48 @@ async function isProInBackground() {
   return expect === String(rec.sig);
 }
 
-/** Free：后台只服务前 N 只；超限时落库裁剪，与页面轮询一致 */
+/** Free：后台只服务前 N 只（按市场分别计）；超限时落库裁剪，与页面轮询一致 */
 async function getMonitoredListForBackground() {
   const data = await storageGet(['monitoredStocks'], 'sync');
   let list = Array.isArray(data.monitoredStocks) ? data.monitoredStocks : [];
-  list = list.filter((s) => /^[A-Z0-9.^]{1,12}$/.test(String(s.symbol || '').trim().toUpperCase()));
+  let dirty = false;
+  list = list.map((s) => {
+    const sym = bgNormalizeSymbol(s.symbol);
+    const row = Object.assign({}, s, { symbol: sym });
+    if (!row.market) {
+      row.market = bgDetectMarket(sym);
+      dirty = true;
+    }
+    return row;
+  }).filter((s) => bgIsFetchable(s.symbol));
+
   const pro = await isProInBackground();
-  if (!pro && list.length > BG_FREE_MONITOR_LIMIT) {
-    list = list.slice(0, BG_FREE_MONITOR_LIMIT);
+  if (!pro) {
+    const byMarket = { us: [], cn: [] };
+    list.forEach((s) => {
+      const m = s.market === 'cn' ? 'cn' : 'us';
+      byMarket[m].push(s);
+    });
+    const capped = [];
+    ['us', 'cn'].forEach((m) => {
+      if (byMarket[m].length > BG_FREE_MONITOR_LIMIT) {
+        dirty = true;
+        capped.push.apply(capped, byMarket[m].slice(0, BG_FREE_MONITOR_LIMIT));
+      } else {
+        capped.push.apply(capped, byMarket[m]);
+      }
+    });
+    list = capped;
+  }
+  if (dirty) {
     await storageSet({ monitoredStocks: list }, 'sync');
   }
   return list;
 }
 
 function toYahooSymbol(symbol) {
+  const m = bgMarketApi();
+  if (m && m.toYahooQuoteSymbol) return m.toYahooQuoteSymbol(symbol);
   return String(symbol || '').trim().toUpperCase().replace(/\./g, '-');
 }
 
@@ -118,7 +182,47 @@ async function fetchStooqPrice(symbol) {
   return close > 0 && !isNaN(close) ? { price: close, previousClose: null, dayChangePct: null } : null;
 }
 
+async function fetchCnMainlandQuoteInSw(symbol) {
+  const m = bgMarketApi();
+  if (!m || m.detectMarket(symbol) !== 'cn') return null;
+
+  try {
+    const code = m.toTencentQuoteCode && m.toTencentQuoteCode(symbol);
+    if (code) {
+      const url = `https://qt.gtimg.cn/q=${encodeURIComponent(code)}`;
+      const resp = await fetch(url, { credentials: 'omit', cache: 'no-store' });
+      if (resp.ok) {
+        const text = await resp.text();
+        const q = m.parseTencentQuoteText(text);
+        if (q && q.price > 0) return q;
+      }
+    }
+  } catch (e) { /* try eastmoney */ }
+
+  try {
+    const secid = m.toEastmoneySecId && m.toEastmoneySecId(symbol);
+    if (secid) {
+      const url = `https://push2.eastmoney.com/api/qt/stock/get?secid=${encodeURIComponent(secid)}&fields=f43,f60,f170,f57,f58`;
+      const data = await fetchJsonQuiet(url);
+      const q = m.parseEastmoneyPushQuote(data);
+      if (q && q.price > 0) return q;
+    }
+  } catch (e) { /* ignore */ }
+
+  return null;
+}
+
 async function fetchQuoteInSw(symbol) {
+  const m = bgMarketApi();
+  const isCn = m && m.detectMarket(symbol) === 'cn';
+
+  if (isCn) {
+    try {
+      const cn = await fetchCnMainlandQuoteInSw(symbol);
+      if (cn && cn.price > 0) return cn;
+    } catch (e) { /* fall through */ }
+  }
+
   const yahooSym = toYahooSymbol(symbol);
   const chartPath = `/v8/finance/chart/${encodeURIComponent(yahooSym)}?interval=1d&range=5d`;
   const urls = [
@@ -135,6 +239,15 @@ async function fetchQuoteInSw(symbol) {
       // try next
     }
   }
+
+  if (!isCn) {
+    try {
+      const cn = await fetchCnMainlandQuoteInSw(symbol);
+      if (cn && cn.price > 0) return cn;
+    } catch (e) { /* ignore */ }
+  }
+
+  if (!bgShouldStooq(symbol)) return null;
   try {
     return await fetchStooqPrice(symbol);
   } catch (e) {
@@ -363,13 +476,48 @@ function sleep(ms) {
 }
 
 async function appendDisciplinePriceAlert(record) {
+  // 防守：拒绝无效/空记录（如未解析的 Promise）
+  if (!record || typeof record !== 'object' || !record.id || !record.title) {
+    console.warn('BG: appendDisciplinePriceAlert dropped invalid record', record);
+    return;
+  }
   const data = await storageGet(['disciplineAlerts'], 'local');
-  const list = Array.isArray(data.disciplineAlerts) ? data.disciplineAlerts.slice() : [];
+  const rawList = Array.isArray(data.disciplineAlerts) ? data.disciplineAlerts : [];
+  // 清理历史遗留的无效条目（如旧版 Promise 未解析写入的空对象）
+  const list = rawList.filter((a) => a && typeof a === 'object' && a.id && a.title);
   list.unshift(record);
   await storageSet({ disciplineAlerts: list.slice(0, 200) }, 'local');
+  // 如果有无效条目被丢弃，说明写回时已自动清理
+  if (list.length - 1 < rawList.length) {
+    const dropped = rawList.length - (list.length - 1);
+    console.warn('BG: cleaned ' + dropped + ' invalid disciplineAlert entries from storage');
+  }
 }
 
-function buildPriceMonitorAlert(stock, kind, pct, threshold) {
+/** 启动时清理历史遗留的无效告警条目（如旧版 Promise 未解析产生的空对象） */
+async function cleanCorruptDisciplineAlerts() {
+  try {
+    const data = await storageGet(['disciplineAlerts'], 'local');
+    const rawList = Array.isArray(data.disciplineAlerts) ? data.disciplineAlerts : [];
+    const cleaned = rawList.filter((a) => a && typeof a === 'object' && a.id && a.title);
+    if (cleaned.length < rawList.length) {
+      await storageSet({ disciplineAlerts: cleaned }, 'local');
+      console.warn('BG: startup cleanup removed ' + (rawList.length - cleaned.length) + ' invalid disciplineAlert entries');
+    }
+  } catch (e) {
+    // 静默忽略
+  }
+}
+
+function hasOpenDisciplinePosition(positions, symbol) {
+  const sym = String(symbol || '').trim().toUpperCase();
+  const pos = positions && positions[sym];
+  return !!(pos && Number(pos.positionPct) > 0);
+}
+
+function buildPriceMonitorAlertBase(stock, kind, pct, threshold, options) {
+  const opts = options || {};
+  const hasPosition = !!opts.hasPosition;
   const sym = String(stock.symbol || '').trim().toUpperCase();
   const abs = Math.abs(Number(pct) || 0);
   const isUp = Number(pct) >= 0;
@@ -383,23 +531,46 @@ function buildPriceMonitorAlert(stock, kind, pct, threshold) {
   let decisionFork = null;
   if (kind === 'dayUp') {
     ruleId = 'dailyMoveUp';
-    title = `${sym} 当日波动触及上涨阈值`;
-    message = `${sym} 相对昨收约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。请复盘是否按计划减仓/止盈，勿情绪化追涨加仓。`;
+    title = hasPosition
+      ? `${sym} 当日波动触及上涨阈值`
+      : `${sym} 监控标的当日上涨触及阈值`;
+    message = hasPosition
+      ? `${sym} 相对昨收约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。请复盘是否按计划减仓/止盈，勿情绪化追涨加仓。`
+      : `${sym} 相对昨收约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。当前模拟持仓中无此标的，此为价格监控提醒，非持仓告警。`;
     decisionFork = 'takeProfit_or_holdPlan';
   } else if (kind === 'dayDn') {
     ruleId = 'dailyMoveDown';
-    title = `${sym} 当日波动触及下跌阈值`;
-    message = `${sym} 相对昨收约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。请对照计划二选一复盘：①「越跌越买/定投加仓」且未破门禁；②止损/减仓离场并到执行页落账。勿报复性交易。`;
+    title = hasPosition
+      ? `${sym} 当日波动触及下跌阈值`
+      : `${sym} 监控标的当日下跌触及阈值`;
+    message = hasPosition
+      ? `${sym} 相对昨收约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。请对照计划二选一复盘：①「越跌越买/定投加仓」且未破门禁；②止损/减仓离场并到执行页落账。勿报复性交易。`
+      : `${sym} 相对昨收约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。当前模拟持仓中无此标的，此为价格监控提醒，非持仓告警。`;
     decisionFork = 'dipBuy_or_stopExit';
+  } else if (kind === 'dcaRemind') {
+    ruleId = 'dcaRemind';
+    title = `${sym} 定投提醒：现价触及下跌阈值`;
+    message = hasPosition
+      ? `${sym} 相对参考价约 -${abs.toFixed(1)}%（下跌阈值 ${threshold}%）。若在定投/逢低计划内，可走「计划 → 预检 → 落账」执行定额；勿情绪化加倍。本提醒不自动下单。`
+      : `${sym} 监控现价下跌约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。若你按定投节奏关注此标的，可打开计划页评估是否执行；当前模拟持仓中无仓，仅提醒不构成买卖建议。`;
+    decisionFork = 'dca_or_wait';
   } else if (kind === 'costUp') {
     ruleId = 'priceUpperBreach';
-    title = `${sym} 相对成本触及上涨阈值`;
-    message = `${sym} 相对成本约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。建议复盘：按计划止盈落账，或继续持有但确认仓位上限。`;
+    title = hasPosition
+      ? `${sym} 相对成本触及上涨阈值`
+      : `${sym} 监控标的相对成本触及上涨阈值`;
+    message = hasPosition
+      ? `${sym} 相对成本约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。建议复盘：按计划止盈落账，或继续持有但确认仓位上限。`
+      : `${sym} 相对监控成本约 +${abs.toFixed(1)}%（阈值 ${threshold}%）。当前模拟持仓中无此标的，此为价格监控提醒。`;
     decisionFork = 'takeProfit_or_holdPlan';
   } else {
     ruleId = 'priceLowerBreach';
-    title = `${sym} 相对成本触及下跌阈值`;
-    message = `${sym} 相对成本约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。关键分叉：①计划内「越跌越买」且情绪/仓位仍合规；②触及止损参考 → 减仓离场并落账。不要口头决定。`;
+    title = hasPosition
+      ? `${sym} 相对成本触及下跌阈值`
+      : `${sym} 监控标的相对成本触及下跌阈值`;
+    message = hasPosition
+      ? `${sym} 相对成本约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。决策分叉：①计划内「越跌越买」且情绪/仓位仍合规；②触及止损参考 → 减仓离场并落账。不要口头决定。`
+      : `${sym} 相对监控成本约 -${abs.toFixed(1)}%（阈值 ${threshold}%）。当前模拟持仓中无此标的，此为价格监控提醒。`;
     decisionFork = 'dipBuy_or_stopExit';
   }
 
@@ -427,14 +598,90 @@ function buildPriceMonitorAlert(stock, kind, pct, threshold) {
     isDaily,
     isCost,
     direction: isUp ? 'up' : 'down',
-    decisionFork
+    decisionFork,
+    hasPosition: !!hasPosition
   };
 }
 
+async function enrichPriceMonitorAlertWithFork(alert, stock) {
+  const engine = typeof DisciplineEngine !== 'undefined'
+    ? DisciplineEngine
+    : (typeof self !== 'undefined' ? self.DisciplineEngine : null);
+  if (!engine || typeof engine.analyzePriceDecisionFork !== 'function') {
+    return alert;
+  }
+  if (!alert.hasPosition) {
+    return alert;
+  }
+  // 定投提醒：不走止损分叉文案，避免与「核心仓定投」意图冲突
+  if (alert.kind === 'dcaRemind') {
+    alert.forkAnalysis = {
+      label: '定投节奏提醒',
+      recommendation: 'dipBuy',
+      preferredDirection: 'buy',
+      preferredMotive: 'dip',
+      reasons: ['标为长期/定投核心仓', '现价触及下跌阈值', '请按计划定额执行，勿加倍报复']
+    };
+    alert.decisionFork = 'dca_or_wait';
+    return alert;
+  }
+  try {
+    const data = await storageGet(
+      ['disciplinePlans', 'disciplineRules', 'disciplinePositions'],
+      'local'
+    );
+    const sym = String(alert.symbol || '').trim().toUpperCase();
+    const pos = (data.disciplinePositions || {})[sym];
+    const avgCost = (pos && pos.avgCost != null)
+      ? Number(pos.avgCost)
+      : (Number(stock.costPrice) || Number(alert.costPrice) || null);
+    const analysis = engine.analyzePriceDecisionFork({
+      symbol: sym,
+      kind: alert.kind,
+      pct: alert.pct,
+      currentPrice: alert.currentPrice,
+      avgCost,
+      costPrice: alert.costPrice,
+      plans: data.disciplinePlans || [],
+      rules: data.disciplineRules || {}
+    });
+    const reasonText = (analysis.reasons || []).join('；');
+    alert.forkAnalysis = analysis;
+    alert.decisionFork = analysis.recommendation === 'dipBuy'
+      ? 'dipBuy_or_stopExit'
+      : (analysis.recommendation === 'stopExit'
+        ? 'dipBuy_or_stopExit'
+        : (analysis.recommendation === 'takeProfit' || analysis.recommendation === 'holdPlan'
+          ? 'takeProfit_or_holdPlan'
+          : alert.decisionFork));
+    if (analysis.label) {
+      alert.message = `${alert.message} 【分析】${analysis.label}。${reasonText}`;
+    }
+  } catch (e) {
+    console.warn('BG: fork analysis failed', e);
+  }
+  return alert;
+}
+
+async function buildPriceMonitorAlert(stock, kind, pct, threshold, options) {
+  const base = buildPriceMonitorAlertBase(stock, kind, pct, threshold, options);
+  return enrichPriceMonitorAlertWithFork(base, stock);
+}
+
 async function emitPriceThresholdEvent(alert) {
+  // 防守：确保 alert 是已解析的对象（非 Promise / 非空）
+  if (!alert || typeof alert !== 'object' || !alert.id) {
+    console.warn('BG: emitPriceThresholdEvent received invalid alert', alert);
+    return;
+  }
   await appendDisciplinePriceAlert(alert);
-  const toast = `${alert.title}：请打开「告警」复盘是否调仓；可点 AI 建议。`;
-  notifySafe(toast);
+  const forkLabel = alert.forkAnalysis && alert.forkAnalysis.label
+    ? `（${alert.forkAnalysis.label}）`
+    : '';
+  const toast = alert.kind === 'dcaRemind'
+    ? `${alert.title}：若在定投计划内，打开扩展走预检后落账（非自动下单）。`
+    : `${alert.title}${forkLabel}：请打开「告警」对照计划后落账；可点 AI 建议。`;
+  notifySafe(toast, alert.kind === 'dcaRemind' ? '定投提醒' : '价格监控');
   try {
     chrome.runtime.sendMessage({ type: 'priceThresholdBreach', alert });
   } catch (e) { /* no open page */ }
@@ -480,8 +727,16 @@ async function refreshMonitoredPricesInBackground() {
   } catch (e) { /* ignore */ }
 }
 
+let _checkThresholdsRunning = false;
+
 async function checkThresholdsInBackground() {
+  // 防并发：同一时刻只跑一次阈值检查，避免重复告警与状态竞争
+  if (_checkThresholdsRunning) return;
+  _checkThresholdsRunning = true;
+  try {
   const list = await getMonitoredListForBackground();
+  const posData = await storageGet(['disciplinePositions'], 'local');
+  const positions = posData.disciplinePositions || {};
   const rawState = (await storageGet(['bgAlertSent'], 'local')).bgAlertSent || {};
   const alertState = Object.assign({}, rawState);
 
@@ -534,6 +789,10 @@ async function checkThresholdsInBackground() {
     if (!(price > 0) || !(upper > 0) || !(lower > 0)) continue;
     const holdMode = resolveHoldMode(stock);
     const today = calendarDayKey();
+    const hasPosition = hasOpenDisciplinePosition(positions, sym);
+    // 落账自动加入的监控，在模拟持仓已清零后不再告警（避免误以为仍持仓）
+    if (stock.source === 'discipline' && !hasPosition) continue;
+    const alertOpts = { hasPosition };
 
     // 1) 当日波动（相对昨收）— 自然日最多提醒一次（涨/跌方向分开）
     let dayPct = stock.dayChangePct != null ? Number(stock.dayChangePct) : null;
@@ -545,23 +804,49 @@ async function checkThresholdsInBackground() {
         const key = `${sym}|dayUp|${upper}`;
         const meta = readMeta(key);
         if (meta.dayKey !== today) {
-          await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'dayUp', dayPct, upper));
+          const alertUp = await buildPriceMonitorAlert(stock, 'dayUp', dayPct, upper, alertOpts);
+          await emitPriceThresholdEvent(alertUp);
           writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
         }
       } else if (dayPct <= -lower) {
-        const key = `${sym}|dayDn|${lower}`;
-        const meta = readMeta(key);
-        if (meta.dayKey !== today) {
-          await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'dayDn', dayPct, lower));
-          writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
+        if (holdMode === 'core') {
+          // 长期/定投核心仓：下跌阈值 → 定投提醒（每日一次），不用止损口吻
+          const key = `${sym}|dcaRemind|${lower}`;
+          const meta = readMeta(key);
+          if (meta.dayKey !== today) {
+            const alertDcaDay = await buildPriceMonitorAlert(stock, 'dcaRemind', dayPct, lower, alertOpts);
+            await emitPriceThresholdEvent(alertDcaDay);
+            writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
+          }
+        } else {
+          const key = `${sym}|dayDn|${lower}`;
+          const meta = readMeta(key);
+          if (meta.dayKey !== today) {
+            const alertDn = await buildPriceMonitorAlert(stock, 'dayDn', dayPct, lower, alertOpts);
+            await emitPriceThresholdEvent(alertDn);
+            writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
+          }
         }
       }
     }
 
     // 2) 相对成本盈亏
-    // 长期/定投核心仓：成本浮盈/浮亏会长期成立，重复提醒无纪律价值 → 跳过
-    // 主动盯仓：仅「穿越进入阈值」时提醒一次，停留在阈值内不再刷
-    if (holdMode === 'core') continue;
+    // 长期/定投核心仓：不用成本涨跌刷止盈止损；若当日未因「日跌」提醒过，成本跌破阈值也可发一次定投提醒
+    if (holdMode === 'core') {
+      if (cost > 0) {
+        const pnl = ((price - cost) / cost) * 100;
+        if (pnl <= -lower) {
+          const key = `${sym}|dcaRemind|${lower}`;
+          const meta = readMeta(key);
+          if (meta.dayKey !== today) {
+            const alertDcaCost = await buildPriceMonitorAlert(stock, 'dcaRemind', pnl, lower, alertOpts);
+            await emitPriceThresholdEvent(alertDcaCost);
+            writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
+          }
+        }
+      }
+      continue;
+    }
     if (!(cost > 0)) continue;
 
     const pnl = ((price - cost) / cost) * 100;
@@ -569,7 +854,8 @@ async function checkThresholdsInBackground() {
       const key = `${sym}|costUp|${upper}`;
       const meta = readMeta(key);
       if (!meta.inBreach) {
-        await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'costUp', pnl, upper));
+        const alertCostUp = await buildPriceMonitorAlert(stock, 'costUp', pnl, upper, alertOpts);
+        await emitPriceThresholdEvent(alertCostUp);
         writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
       }
     } else {
@@ -582,7 +868,8 @@ async function checkThresholdsInBackground() {
       const key = `${sym}|costDn|${lower}`;
       const meta = readMeta(key);
       if (!meta.inBreach) {
-        await emitPriceThresholdEvent(buildPriceMonitorAlert(stock, 'costDn', pnl, lower));
+        const alertCostDn = await buildPriceMonitorAlert(stock, 'costDn', pnl, lower, alertOpts);
+        await emitPriceThresholdEvent(alertCostDn);
         writeMeta(key, { t: Date.now(), inBreach: true, dayKey: today });
       }
     } else {
@@ -592,15 +879,18 @@ async function checkThresholdsInBackground() {
     }
   }
   await storageSet({ bgAlertSent: alertState }, 'local');
+  } finally {
+    _checkThresholdsRunning = false;
+  }
 }
 
-function notifySafe(message) {
+function notifySafe(message, title) {
   const text = String(message || '').slice(0, 180).replace(/[<>]/g, '');
   if (!text) return;
   chrome.notifications.create({
     type: 'basic',
     iconUrl: 'icon128.png',
-    title: '价格监控',
+    title: title || '价格监控',
     message: text
   });
 }
@@ -636,6 +926,16 @@ chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       }));
     return true;
   }
+  if (request && request.type === 'fetchCommunityConfig' && request.url) {
+    fetch(request.url, { cache: 'no-store' })
+      .then((resp) => {
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        return resp.json();
+      })
+      .then((json) => sendResponse({ ok: true, data: json }))
+      .catch((err) => sendResponse({ ok: false, error: err && err.message ? err.message : String(err) }));
+    return true;
+  }
   return false;
 });
 
@@ -654,3 +954,4 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 });
 
 ensureAlarms();
+cleanCorruptDisciplineAlerts();

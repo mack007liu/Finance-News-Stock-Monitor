@@ -219,7 +219,7 @@ async function buildAiPortfolioDisciplineContext() {
   const posLines = Object.keys(positions).length
     ? Object.keys(positions).map((sym) => {
       const p = positions[sym];
-      return `- ${sym}: 仓位 ${Number(p.positionPct).toFixed(1)}%`;
+      return `- ${sym}: 仓位 ${Number(p.positionPct).toFixed(2)}%`;
     }).join('\n')
     : '- （暂无纪律模块模拟持仓）';
 
@@ -837,8 +837,8 @@ async function runAiCompare(userQuestion, options) {
   }
 
   const opts = options || {};
-  // 从账本跳转：清空 API 会话历史，避免旧 DATA 干扰本轮
-  if (opts.bindLedger || opts.forceContext) {
+  // 账本跳转 / 手动「绑定账本」：清空 API 历史，本轮只用最新 DATA
+  if (opts.bindLedger || opts.forceContext || _aiPendingBindLedger) {
     _aiChatHistories = {};
   }
 

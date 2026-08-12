@@ -689,15 +689,21 @@ async function refreshLicenseUi() {
   }
   updateLicenseRenewalBanner(status);
   if (quota) {
-    chrome.storage.sync.get('monitoredStocks', (data) => {
-      const n = (data.monitoredStocks || []).length;
+    const paintQuota = (market, list) => {
+      const dm = (typeof window !== 'undefined' && window.DisciplineMarket) ? window.DisciplineMarket : null;
+      const n = (list || []).filter((s) => {
+        if (dm && dm.matchesMarket) return dm.matchesMarket(s, market);
+        const inferred = dm && dm.detectMarket ? dm.detectMarket(s.symbol) : 'us';
+        return (s.market || inferred) === market;
+      }).length;
+      const label = market === 'cn' ? '沪深' : '美股';
       const addBtn = document.getElementById('add-stock');
       if (status.isPro) {
-        quota.textContent = `监控 ${n} 只（不限）`;
+        quota.textContent = `${label}监控 ${n} 只（不限）`;
         quota.classList.remove('quota-full');
         if (addBtn) addBtn.disabled = false;
       } else {
-        quota.textContent = `监控 ${n}/${LICENSE_FREE_MONITOR_LIMIT}`;
+        quota.textContent = `${label}监控 ${n}/${LICENSE_FREE_MONITOR_LIMIT}`;
         if (n >= LICENSE_FREE_MONITOR_LIMIT) {
           quota.classList.add('quota-full');
           if (addBtn) addBtn.disabled = true;
@@ -706,6 +712,12 @@ async function refreshLicenseUi() {
           if (addBtn) addBtn.disabled = false;
         }
       }
+    };
+    chrome.storage.local.get(['activeMarket'], (localData) => {
+      const market = localData.activeMarket === 'cn' ? 'cn' : 'us';
+      chrome.storage.sync.get(['monitoredStocks'], (data) => {
+        paintQuota(market, data.monitoredStocks || []);
+      });
     });
   }
   if (aiQuota) {

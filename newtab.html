@@ -3,26 +3,42 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>美股纪律执行器</title>
+  <title>纪律执行器</title>
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <h1>美股纪律执行器</h1>
-  <p class="app-subtitle">先计划 → 预检门禁 → 再落账。本地手动记账，非券商同步。</p>
+  <header class="app-header">
+    <div class="app-header-main">
+      <h1 id="app-title">纪律执行器</h1>
+      <p class="app-subtitle" id="app-subtitle">先计划 → 预检门禁 → 再落账。本地手动记账，非券商同步。</p>
+    </div>
+    <div class="app-header-actions">
+      <a href="community.html" class="community-entry-btn" id="community-entry-header" target="_blank" rel="noopener noreferrer">社区交流</a>
+      <div class="market-switch" role="tablist" aria-label="交易市场">
+        <button type="button" class="market-switch-btn active" data-market="us" role="tab" aria-selected="true">美股</button>
+        <button type="button" class="market-switch-btn" data-market="cn" role="tab" aria-selected="false">沪深</button>
+      </div>
+    </div>
+  </header>
   <div id="license-bar" class="license-bar"></div>
-  <div id="content">
+  <a href="community.html" class="community-banner" id="community-entry-banner" target="_blank" rel="noopener noreferrer">
+    <strong>社区交流</strong>
+    <span>微信群 · 华人同聊 · 规则分享与评论</span>
+    <em>进入 →</em>
+  </a>
+  <div id="content" data-active-market="us">
     <div id="discipline-container"></div>
 
     <details id="stock-monitor" class="secondary-fold">
       <summary>价格监控（辅助）</summary>
-      <p class="secondary-fold-hint">辅助提醒（非主卖点）：Free 最多 3 只。破阈值会写入「告警」。大盘 ETF / 定投请标「长期核心仓」——只提醒当日异常波动，不再反复刷「相对成本已浮盈」。</p>
+      <p class="secondary-fold-hint" id="monitor-fold-hint">辅助提醒（非主卖点）：输入代码后自动拉取最新市场价填入成本（可改）。标「长期/定投核心仓」时，下跌达阈值发定投提醒（每日最多一次）。Free 每市场最多 3 只。</p>
       <input type="text" id="stock-symbol" placeholder="代码，如 AAPL / VOO">
-      <input type="number" id="cost-price" placeholder="成本价 ($)" step="0.01">
+      <input type="number" id="cost-price" placeholder="成本价 ($)" step="0.001">
       <input type="number" id="upper-threshold" placeholder="上涨提醒 (%)" value="5">
-      <input type="number" id="lower-threshold" placeholder="下跌提醒 (%)" value="5">
+      <input type="number" id="lower-threshold" placeholder="下跌/定投提醒 (%)" value="5">
       <label class="monitor-core-label" for="monitor-hold-core">
         <input type="checkbox" id="monitor-hold-core">
-        长期/定投核心仓（如 VOO 等大盘 ETF：关闭相对成本重复告警）
+        <span id="monitor-core-hint-text">长期/定投核心仓（下跌达阈值 → 定投提醒；关闭相对成本重复告警）</span>
       </label>
       <button id="add-stock">添加监控</button>
       <button id="refresh-prices" style="margin-left: 10px; background-color: #3498db;">刷新价格</button>
@@ -30,12 +46,16 @@
     </details>
   </div>
   <footer class="app-footer">
+    <a href="community.html" class="community-entry-btn community-entry-btn--footer" target="_blank" rel="noopener noreferrer">社区交流 · 微信群</a>
+    <span class="app-footer-sep">·</span>
     <a href="privacy.html" target="_blank" rel="noopener noreferrer">隐私政策</a>
     <span class="app-footer-sep">·</span>
     <span>不构成投资建议</span>
   </footer>
+  <script src="communityLinks.js"></script>
   <script src="license.js"></script>
   <script src="disciplineTime.js"></script>
+  <script src="disciplineMarket.js"></script>
   <script src="disciplineEngine.js"></script>
   <script src="discipline.js"></script>
   <script src="aiAssistant.js"></script>

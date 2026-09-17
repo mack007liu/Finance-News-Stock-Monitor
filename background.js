@@ -955,3 +955,16 @@ chrome.alarms.onAlarm.addListener((alarm) => {
 
 ensureAlarms();
 cleanCorruptDisciplineAlerts();
+
+/** 不再强制接管新标签页：点击工具栏图标打开工作台 */
+chrome.action.onClicked.addListener(() => {
+  const url = chrome.runtime.getURL('newtab.html');
+  chrome.tabs.create({ url }).catch(() => {
+    chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+      const tab = tabs && tabs[0];
+      if (tab && tab.id != null) {
+        chrome.tabs.update(tab.id, { url });
+      }
+    });
+  });
+});

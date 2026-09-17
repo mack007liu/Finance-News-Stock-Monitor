@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "纪律执行器（美股 / 沪深 ETF）",
-  "version": "1.9.2",
-  "description": "美股与沪深 ETF 分市场纪律执行：计划门禁落账；通过/告警均可 AI 再评估；Pro=规则+长复盘",
+  "name": "ETF定投提醒·股价监控·交易纪律（美股/沪深）",
+  "version": "1.9.5",
+  "description": "美股/沪深ETF股价提醒与交易纪律：定投下跌提醒、计划门禁落账、止盈止损阈值。本地记账非券商同步。Pro=自定义规则+长复盘。",
   "permissions": [
     "storage",
     "alarms",
@@ -25,14 +25,16 @@
     "https://api.anthropic.com/*",
     "https://api.x.ai/*"
   ],
-  "chrome_url_overrides": {
-    "newtab": "newtab.html"
-  },
   "background": {
     "service_worker": "background.js"
   },
   "action": {
-    "default_title": "纪律执行器"
+    "default_title": "打开纪律工作台",
+    "default_icon": {
+      "16": "icon16.png",
+      "48": "icon48.png",
+      "128": "icon128.png"
+    }
   },
   "icons": {
     "16": "icon16.png",

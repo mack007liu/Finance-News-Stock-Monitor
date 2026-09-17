@@ -29,8 +29,10 @@
 ## 开通步骤
 
 1. 扫码付款，备注：**套餐 + 邮箱**  
-2. 查收激活码邮件（也可私聊微信补邮箱）  
+2. 查收激活码邮件（忘记备注请发邮件催发，无需加微信拿码）  
 3. 扩展内升级弹窗 → 粘贴激活码  
+
+扩展内也可直接点「打开付款页」进入本页流程。  
 
 安装包：[Gitee dist](https://gitee.com/mackliu007/Discipline-enforcers-US-stocks-CN-ETFs/tree/master/dist)  
 讨论：[Issues](https://gitee.com/mackliu007/Discipline-enforcers-US-stocks-CN-ETFs/issues)

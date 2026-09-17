@@ -1,0 +1,7 @@
+dist/
+*.src-backup.png
+.idea/
+.vscode/
+
+docs/*.docx
+

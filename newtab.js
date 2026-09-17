@@ -1267,6 +1267,518 @@ function updateMonitoredStocksList() {
   })().catch((err) => console.error('updateMonitoredStocksList failed', err));
 }
 
+const MONITOR_IO_VERSION = 2;
+const MONITOR_IO_MAX_ROWS = 500;
+
+function sanitizeMonitorImportRow(raw, activeMarket) {
+  if (!raw || typeof raw !== 'object') return null;
+  const symbol = normalizeStockSymbol(raw.symbol || raw.code || raw.ticker);
+  if (!isFetchableStockSymbol(symbol)) return null;
+  if (!isValidStockSymbol(symbol)) return null;
+  const market = resolveMonitorMarket({ symbol, market: raw.market || activeMarket });
+  if (market !== activeMarket) return null;
+
+  let holdMode = normalizeHoldMode(raw.holdMode);
+  if (raw.holdMode == null && isLikelyCoreEtf(symbol)) holdMode = 'core';
+  const cost = Number(raw.costPrice != null ? raw.costPrice : raw.cost);
+  const upper = Number(raw.upperThreshold != null ? raw.upperThreshold : raw.upper);
+  const lower = Number(raw.lowerThreshold != null ? raw.lowerThreshold : raw.lower);
+  const costPrice = cost > 0 ? (roundAppPrice(cost) || cost) : 0;
+  const upperThreshold = upper > 0 ? upper : MONITOR_DEFAULT_UPPER_PCT;
+  const lowerThreshold = lower > 0 ? lower : defaultMonitorLowerPct(holdMode);
+  const currentRaw = Number(raw.currentPrice);
+  const currentPrice = currentRaw > 0
+    ? (roundAppPrice(currentRaw) || currentRaw)
+    : costPrice;
+
+  return {
+    symbol,
+    market: activeMarket,
+    costPrice,
+    upperThreshold,
+    lowerThreshold,
+    currentPrice,
+    holdMode,
+    addedDate: raw.addedDate ? String(raw.addedDate).slice(0, 40) : new Date().toISOString(),
+    source: raw.source === 'discipline' ? 'discipline' : 'import'
+  };
+}
+
+/** 账本全局导入：按行自带/推断市场校验，不强制当前顶栏市场 */
+function sanitizeMonitorImportRowAny(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const symbol = normalizeStockSymbol(raw.symbol || raw.code || raw.ticker);
+  if (!isFetchableStockSymbol(symbol)) return null;
+  const api = getAppMarketApi();
+  let market = raw.market === 'cn' || raw.market === 'us' ? raw.market : null;
+  if (!market && api && api.detectMarket) market = api.detectMarket(symbol);
+  if (!market) market = getActiveAppMarket();
+  if (api && api.isValidSymbolForMarket && !api.isValidSymbolForMarket(symbol, market)) {
+    return null;
+  }
+  let holdMode = normalizeHoldMode(raw.holdMode);
+  if (raw.holdMode == null && isLikelyCoreEtf(symbol)) holdMode = 'core';
+  const cost = Number(raw.costPrice != null ? raw.costPrice : raw.cost);
+  const upper = Number(raw.upperThreshold != null ? raw.upperThreshold : raw.upper);
+  const lower = Number(raw.lowerThreshold != null ? raw.lowerThreshold : raw.lower);
+  const costPrice = cost > 0 ? (roundAppPrice(cost) || cost) : 0;
+  const upperThreshold = upper > 0 ? upper : MONITOR_DEFAULT_UPPER_PCT;
+  const lowerThreshold = lower > 0 ? lower : defaultMonitorLowerPct(holdMode);
+  const currentRaw = Number(raw.currentPrice);
+  const currentPrice = currentRaw > 0
+    ? (roundAppPrice(currentRaw) || currentRaw)
+    : costPrice;
+  return {
+    symbol,
+    market,
+    costPrice,
+    upperThreshold,
+    lowerThreshold,
+    currentPrice,
+    holdMode,
+    addedDate: raw.addedDate ? String(raw.addedDate).slice(0, 40) : new Date().toISOString(),
+    source: raw.source === 'discipline' ? 'discipline' : 'import'
+  };
+}
+
+function parseMonitorCsvText(text) {
+  const lines = String(text || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l && !l.startsWith('#') && !l.startsWith('//'));
+  if (!lines.length) return [];
+
+  const rows = [];
+  let start = 0;
+  const header = lines[0].toLowerCase();
+  const hasHeader = /symbol|code|ticker|代码/.test(header) && /[,|\t]/.test(lines[0]);
+  if (hasHeader) start = 1;
+
+  for (let i = start; i < lines.length && rows.length < MONITOR_IO_MAX_ROWS; i++) {
+    const parts = lines[i].split(/[,|\t]/).map((p) => p.trim().replace(/^["']|["']$/g, ''));
+    if (!parts[0]) continue;
+    rows.push({
+      symbol: parts[0],
+      costPrice: parts[1],
+      upperThreshold: parts[2],
+      lowerThreshold: parts[3],
+      holdMode: parts[4]
+    });
+  }
+  return rows;
+}
+
+function parseMonitorImportPayload(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return { ok: false, error: '内容为空' };
+
+  if (trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    let data;
+    try {
+      data = JSON.parse(trimmed);
+    } catch (e) {
+      return { ok: false, error: 'JSON 无效' };
+    }
+    if (Array.isArray(data)) {
+      return {
+        ok: true,
+        market: null,
+        scope: 'active',
+        stocks: data.slice(0, MONITOR_IO_MAX_ROWS),
+        plans: []
+      };
+    }
+    if (data && typeof data === 'object') {
+      const stocks = Array.isArray(data.stocks)
+        ? data.stocks
+        : (Array.isArray(data.monitoredStocks) ? data.monitoredStocks : []);
+      const plans = Array.isArray(data.plans) ? data.plans : [];
+      if (!stocks.length && !plans.length) {
+        return { ok: false, error: 'JSON 需含 stocks/monitoredStocks 或 plans' };
+      }
+      const market = data.market === 'cn' || data.market === 'us' ? data.market : null;
+      const scope = (data.scope === 'all' || data.type === 'discipline-ledger') ? 'all' : 'active';
+      return {
+        ok: true,
+        market,
+        scope,
+        stocks: stocks.slice(0, MONITOR_IO_MAX_ROWS),
+        plans: plans.slice(0, 500)
+      };
+    }
+    return { ok: false, error: '无法识别的 JSON 结构' };
+  }
+
+  return {
+    ok: true,
+    market: null,
+    scope: 'active',
+    stocks: parseMonitorCsvText(trimmed),
+    plans: []
+  };
+}
+
+async function loadActiveMarketPlansForExport() {
+  if (typeof loadDisciplineState !== 'function') return [];
+  try {
+    const state = await loadDisciplineState();
+    const market = getActiveAppMarket();
+    const api = getAppMarketApi();
+    const plans = Array.isArray(state.plans) ? state.plans : [];
+    return plans
+      .filter((p) => {
+        if (!p || !p.symbol) return false;
+        if (api && api.matchesMarket) return api.matchesMarket(p, market);
+        return true;
+      })
+      .map((p) => ({
+        id: p.id,
+        symbol: normalizeStockSymbol(p.symbol),
+        market: p.market || market,
+        direction: p.direction || 'buy',
+        maxPositionPct: Number(p.maxPositionPct) || 10,
+        maxEmotion: Number(p.maxEmotion) || 3,
+        allowedMotives: Array.isArray(p.allowedMotives) ? p.allowedMotives : undefined,
+        note: p.note || '',
+        status: p.status === 'closed' ? 'closed' : 'open',
+        createdAt: p.createdAt,
+        closedAt: p.closedAt,
+        lastFilledTradeId: p.lastFilledTradeId,
+        lastFilledAt: p.lastFilledAt
+      }));
+  } catch (e) {
+    return [];
+  }
+}
+
+async function exportMonitoredStocksForActiveMarket() {
+  const market = getActiveAppMarket();
+  const { list } = await getEffectiveMonitoredStocks({ prune: false });
+  const stocks = list.map((s) => ({
+    symbol: normalizeStockSymbol(s.symbol),
+    market: s.market || market,
+    costPrice: Number(s.costPrice) || 0,
+    upperThreshold: Number(s.upperThreshold) > 0 ? Number(s.upperThreshold) : MONITOR_DEFAULT_UPPER_PCT,
+    lowerThreshold: Number(s.lowerThreshold) > 0
+      ? Number(s.lowerThreshold)
+      : defaultMonitorLowerPct(s.holdMode),
+    holdMode: normalizeHoldMode(s.holdMode),
+    currentPrice: Number(s.currentPrice) > 0 ? Number(s.currentPrice) : undefined,
+    addedDate: s.addedDate || undefined,
+    source: s.source || undefined
+  }));
+  const plans = await loadActiveMarketPlansForExport();
+  const blob = {
+    version: MONITOR_IO_VERSION,
+    type: 'plans-and-monitors',
+    market,
+    scope: 'active',
+    exportedAt: new Date().toISOString(),
+    product: '纪律执行器',
+    stocks,
+    monitoredStocks: stocks,
+    plans
+  };
+  const text = JSON.stringify(blob, null, 2);
+  const file = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  const stamp = new Date().toISOString().slice(0, 10);
+  a.href = url;
+  a.download = `plans-monitors-${market}-${stamp}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return blob;
+}
+
+function applyMonitorQuotaPerMarket(rows, isPro, limit) {
+  if (isPro) return { list: rows, skippedQuota: 0 };
+  const buckets = { us: [], cn: [] };
+  let skippedQuota = 0;
+  rows.forEach((row) => {
+    const m = row.market === 'cn' ? 'cn' : 'us';
+    if (buckets[m].length >= limit) {
+      skippedQuota += 1;
+      return;
+    }
+    buckets[m].push(row);
+  });
+  return { list: buckets.us.concat(buckets.cn), skippedQuota };
+}
+
+/**
+ * @param {string} text
+ * @param {'merge'|'replace'} mode
+ * @param {{ scope?: 'active'|'all' }} options
+ */
+async function importMonitoredStocksPayload(text, mode, options) {
+  const parsed = parseMonitorImportPayload(text);
+  if (!parsed.ok) return parsed;
+
+  const scope = (options && options.scope) || parsed.scope || 'active';
+  const activeMarket = getActiveAppMarket();
+  if (scope !== 'all' && parsed.market && parsed.market !== activeMarket) {
+    return {
+      ok: false,
+      error: `文件市场为「${parsed.market === 'cn' ? '沪深' : '美股'}」，请先切换到对应市场再导入（美股/沪深分市场，不混用）。`
+    };
+  }
+
+  let added = 0;
+  let updated = 0;
+  let skippedQuota = 0;
+  let skippedMarket = 0;
+  let plansImported = 0;
+
+  if (parsed.stocks && parsed.stocks.length) {
+    const sanitized = [];
+    for (const raw of parsed.stocks) {
+      const row = scope === 'all'
+        ? sanitizeMonitorImportRowAny(raw)
+        : sanitizeMonitorImportRow(raw, activeMarket);
+      if (!row) {
+        skippedMarket += 1;
+        continue;
+      }
+      sanitized.push(row);
+    }
+
+    if (!sanitized.length && !(parsed.plans && parsed.plans.length)) {
+      return { ok: false, error: '没有可导入的有效代码（请确认代码属于目标市场）' };
+    }
+
+    if (sanitized.length) {
+      let isPro = false;
+      let limit = typeof LICENSE_FREE_MONITOR_LIMIT === 'number' ? LICENSE_FREE_MONITOR_LIMIT : 3;
+      if (typeof getLicenseStatus === 'function') {
+        try {
+          const status = await getLicenseStatus();
+          isPro = !!status.isPro;
+          if (!isPro) {
+            const n = Number(status.monitorLimit);
+            if (Number.isFinite(n) && n > 0) limit = n;
+          }
+        } catch (e) { /* ignore */ }
+      }
+
+      const data = await new Promise((resolve) => {
+        chrome.storage.sync.get('monitoredStocks', resolve);
+      });
+      const full = Array.isArray(data.monitoredStocks) ? data.monitoredStocks.slice() : [];
+
+      if (scope === 'all') {
+        const bySym = new Map();
+        if (mode !== 'replace') {
+          full.forEach((s) => {
+            const sym = normalizeStockSymbol(s.symbol);
+            if (sym) bySym.set(sym, Object.assign({}, s));
+          });
+        }
+        sanitized.forEach((row) => {
+          const existing = bySym.get(row.symbol);
+          if (existing) {
+            existing.costPrice = row.costPrice > 0 ? row.costPrice : existing.costPrice;
+            existing.upperThreshold = row.upperThreshold;
+            existing.lowerThreshold = row.lowerThreshold;
+            existing.holdMode = row.holdMode;
+            existing.market = row.market;
+            if (row.currentPrice > 0) existing.currentPrice = row.currentPrice;
+            bySym.set(row.symbol, existing);
+            updated += 1;
+          } else {
+            bySym.set(row.symbol, row);
+            added += 1;
+          }
+        });
+        const capped = applyMonitorQuotaPerMarket(Array.from(bySym.values()), isPro, limit);
+        skippedQuota += capped.skippedQuota;
+        await new Promise((resolve, reject) => {
+          chrome.storage.sync.set({ monitoredStocks: capped.list }, () => {
+            if (chrome.runtime.lastError) {
+              reject(new Error(chrome.runtime.lastError.message));
+              return;
+            }
+            resolve();
+          });
+        });
+      } else {
+        const other = full.filter((s) => !monitorMatchesActiveMarket(s));
+        let inMarket = full.filter((s) => monitorMatchesActiveMarket(s));
+        if (mode === 'replace') inMarket = [];
+        const bySym = new Map();
+        inMarket.forEach((s) => {
+          bySym.set(normalizeStockSymbol(s.symbol), Object.assign({}, s));
+        });
+        for (const row of sanitized) {
+          const existing = bySym.get(row.symbol);
+          if (existing) {
+            existing.costPrice = row.costPrice > 0 ? row.costPrice : existing.costPrice;
+            existing.upperThreshold = row.upperThreshold;
+            existing.lowerThreshold = row.lowerThreshold;
+            existing.holdMode = row.holdMode;
+            if (row.currentPrice > 0) existing.currentPrice = row.currentPrice;
+            existing.market = activeMarket;
+            bySym.set(row.symbol, existing);
+            updated += 1;
+            continue;
+          }
+          if (!isPro && bySym.size >= limit) {
+            skippedQuota += 1;
+            continue;
+          }
+          bySym.set(row.symbol, row);
+          added += 1;
+        }
+        let nextMarket = Array.from(bySym.values());
+        if (!isPro && nextMarket.length > limit) {
+          skippedQuota += nextMarket.length - limit;
+          nextMarket = nextMarket.slice(0, limit);
+        }
+        await new Promise((resolve, reject) => {
+          chrome.storage.sync.set({ monitoredStocks: other.concat(nextMarket) }, () => {
+            if (chrome.runtime.lastError) {
+              reject(new Error(chrome.runtime.lastError.message));
+              return;
+            }
+            resolve();
+          });
+        });
+      }
+    }
+  }
+
+  if (parsed.plans && parsed.plans.length && typeof importDisciplinePlansSnapshot === 'function') {
+    const planRes = await importDisciplinePlansSnapshot(parsed.plans, mode, {
+      scope: scope === 'all' ? 'all' : 'active',
+      market: activeMarket
+    });
+    if (planRes && planRes.ok) plansImported = planRes.imported || 0;
+    if (typeof refreshDisciplineUI === 'function') {
+      try { await refreshDisciplineUI(); } catch (e) { /* ignore */ }
+    }
+  }
+
+  if (!added && !updated && !plansImported && skippedMarket) {
+    return { ok: false, error: '没有可导入的有效计划或监控代码' };
+  }
+
+  updateMonitoredStocksList();
+  if (typeof refreshLicenseUi === 'function') refreshLicenseUi();
+  setTimeout(() => {
+    updateRealTimeStockPrices({ force: true });
+    try {
+      chrome.runtime.sendMessage({ type: 'refreshPricesNow' });
+    } catch (e) { /* ignore */ }
+  }, 300);
+
+  return {
+    ok: true,
+    added,
+    updated,
+    skippedQuota,
+    skippedMarket,
+    plansImported
+  };
+}
+
+function promptMonitorImportMode() {
+  const raw = prompt(
+    '导入方式（输入英文）：\nmerge = 合并（监控+计划同步）\nreplace = 覆盖当前市场监控与计划\ncancel = 取消',
+    'merge'
+  );
+  if (raw == null) return null;
+  const mode = String(raw).trim().toLowerCase();
+  if (mode === 'cancel' || mode === '') return null;
+  if (mode === 'merge' || mode === 'replace') return mode;
+  alert('请输入 merge / replace / cancel');
+  return null;
+}
+
+function formatMonitorImportResult(result) {
+  if (!result || !result.ok) return result && result.error ? result.error : '导入失败';
+  const bits = [
+    `监控新增 ${result.added || 0}`,
+    `监控更新 ${result.updated || 0}`
+  ];
+  if (result.plansImported) bits.push(`计划 ${result.plansImported}`);
+  if (result.skippedQuota) bits.push(`超额跳过 ${result.skippedQuota}`);
+  if (result.skippedMarket) bits.push(`非本市场/无效 ${result.skippedMarket}`);
+  return `导入完成：${bits.join(' · ')}`;
+}
+
+function bindMonitorImportExport() {
+  const exportBtn = document.getElementById('monitor-export-btn');
+  if (exportBtn && exportBtn.dataset.bound !== '1') {
+    exportBtn.dataset.bound = '1';
+    exportBtn.addEventListener('click', async () => {
+      try {
+        const blob = await exportMonitoredStocksForActiveMarket();
+        const n = (blob.stocks && blob.stocks.length) || 0;
+        const p = (blob.plans && blob.plans.length) || 0;
+        exportBtn.textContent = `已导出 ${n}监控/${p}计划`;
+        setTimeout(() => { exportBtn.textContent = '导出计划+监控'; }, 1800);
+      } catch (e) {
+        alert('导出失败：' + (e && e.message ? e.message : e));
+      }
+    });
+  }
+
+  const fileInput = document.getElementById('monitor-import-file');
+  if (fileInput && fileInput.dataset.bound !== '1') {
+    fileInput.dataset.bound = '1';
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = '';
+      if (!file) return;
+      const mode = promptMonitorImportMode();
+      if (!mode) return;
+      if (mode === 'replace') {
+        const ok = confirm('覆盖将清空「当前市场」的监控与计划，并替换为文件内容（另一市场不受影响）。\n建议先导出备份。\n\n继续？');
+        if (!ok) return;
+      }
+      try {
+        const text = await file.text();
+        const result = await importMonitoredStocksPayload(text, mode);
+        alert(formatMonitorImportResult(result));
+      } catch (e) {
+        alert('导入失败：' + (e && e.message ? e.message : e));
+      }
+    });
+  }
+
+  const pasteBtn = document.getElementById('monitor-import-paste-btn');
+  if (pasteBtn && pasteBtn.dataset.bound !== '1') {
+    pasteBtn.dataset.bound = '1';
+    pasteBtn.addEventListener('click', async () => {
+      const sample = getActiveAppMarket() === 'cn'
+        ? '示例（可改）：\n510300,4.2,5,3,core\n159915,2.1,5,3,core'
+        : '示例（可改）：\nVOO,500,5,3,core\nAAPL,180,5,5,active';
+      const text = prompt(
+        `粘贴监控列表（JSON 可含 plans；或 CSV：代码,成本,上涨%,下跌%,模式）\n${sample}`,
+        ''
+      );
+      if (text == null || !String(text).trim()) return;
+      const mode = promptMonitorImportMode();
+      if (!mode) return;
+      if (mode === 'replace') {
+        const ok = confirm('覆盖将清空「当前市场」监控与计划。建议先导出备份。\n\n继续？');
+        if (!ok) return;
+      }
+      try {
+        const result = await importMonitoredStocksPayload(text, mode);
+        alert(formatMonitorImportResult(result));
+      } catch (e) {
+        alert('导入失败：' + (e && e.message ? e.message : e));
+      }
+    });
+  }
+}
+
+window.importMonitoredStocksPayload = importMonitoredStocksPayload;
+window.exportMonitoredStocksForActiveMarket = exportMonitoredStocksForActiveMarket;
+
 /** 按 symbol 删除，避免列表刷新后 index 错位 */
 function removeStockMonitor(symbol) {
   const sym = normalizeStockSymbol(symbol);
@@ -1479,6 +1991,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     symbolInput.addEventListener('change', runPrefetch);
     symbolInput.addEventListener('blur', runPrefetch);
   }
+  bindMonitorImportExport();
 
   const refreshBtn = document.getElementById('refresh-prices');
   if (refreshBtn) {
@@ -1516,6 +2029,24 @@ document.addEventListener('DOMContentLoaded', async () => {
       }
     });
   });
+
+  const copyWorkbenchBtn = document.getElementById('copy-workbench-url');
+  if (copyWorkbenchBtn) {
+    copyWorkbenchBtn.addEventListener('click', async () => {
+      const url = chrome.runtime.getURL('newtab.html');
+      const original = copyWorkbenchBtn.textContent;
+      try {
+        await navigator.clipboard.writeText(url);
+        copyWorkbenchBtn.textContent = '已复制 · 可设为启动页';
+      } catch (e) {
+        window.prompt('复制工作台地址（可贴到 Chrome 启动页）：', url);
+        copyWorkbenchBtn.textContent = '请手动复制上方地址';
+      }
+      setTimeout(() => {
+        copyWorkbenchBtn.textContent = original;
+      }, 2200);
+    });
+  }
 });
 
 // 页面轮询降频；主要靠 SW。失败时保留缓存价，不再闪错。

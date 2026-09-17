@@ -1889,15 +1889,37 @@ function renderAnnualReportHtml(card, isPro) {
 
 async function exportDisciplineLedger() {
   const state = await loadDisciplineState();
+  let monitoredStocks = [];
+  try {
+    const mon = await new Promise((resolve) => {
+      chrome.storage.sync.get('monitoredStocks', resolve);
+    });
+    monitoredStocks = Array.isArray(mon.monitoredStocks)
+      ? mon.monitoredStocks.map((s) => ({
+        symbol: String(s.symbol || '').trim().toUpperCase(),
+        market: s.market === 'cn' || s.market === 'us' ? s.market : undefined,
+        costPrice: Number(s.costPrice) || 0,
+        upperThreshold: Number(s.upperThreshold) || 5,
+        lowerThreshold: Number(s.lowerThreshold) || 5,
+        holdMode: s.holdMode === 'core' ? 'core' : 'active',
+        currentPrice: Number(s.currentPrice) > 0 ? Number(s.currentPrice) : undefined,
+        addedDate: s.addedDate || undefined,
+        source: s.source || undefined
+      })).filter((s) => s.symbol)
+      : [];
+  } catch (e) { /* ignore */ }
+
   const blob = {
     version: DISCIPLINE_LEDGER_VERSION,
     exportedAt: new Date().toISOString(),
-    product: '美股纪律执行器',
+    product: '纪律执行器',
+    type: 'discipline-ledger',
     trades: state.trades || [],
     positions: state.positions || {},
     alerts: state.alerts || [],
     rules: state.storedRules || state.rules || {},
     plans: state.plans || [],
+    monitoredStocks,
     sectorMap: state.userSectorMap || {},
     monthlyRollups: state.monthlyRollups || {}
   };
@@ -1979,7 +2001,7 @@ function sanitizeImportedPlan(p) {
   if (!disciplineIsPlainObject(p)) return null;
   const symbol = String(p.symbol || '').trim().toUpperCase();
   if (!symbol || !DISCIPLINE_SYMBOL_RE.test(symbol)) return null;
-  return {
+  const base = {
     id: p.id ? String(p.id).slice(0, 64) : ('dp_imp_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6)),
     symbol,
     direction: p.direction === 'sell' || p.direction === 'any' ? p.direction : 'buy',
@@ -1993,6 +2015,11 @@ function sanitizeImportedPlan(p) {
     lastFilledTradeId: p.lastFilledTradeId ? String(p.lastFilledTradeId).slice(0, 64) : undefined,
     lastFilledAt: p.lastFilledAt ? Number(p.lastFilledAt) : undefined
   };
+  if (p.market === 'us' || p.market === 'cn') {
+    base.market = p.market;
+    return base;
+  }
+  return disciplineTagMarket(base, symbol);
 }
 
 function sanitizeImportedRollups(map) {
@@ -2064,7 +2091,11 @@ function validateAndNormalizeLedgerPayload(data, fileSize) {
   });
   const rules = disciplineSanitizePlainObject(data.rules, 40);
   const monthlyRollups = sanitizeImportedRollups(data.monthlyRollups || {});
-  return { ok: true, trades, alerts, plans, positions, rules, sectorMap, monthlyRollups };
+  const rawMonitors = Array.isArray(data.monitoredStocks)
+    ? data.monitoredStocks
+    : (Array.isArray(data.stocks) ? data.stocks : []);
+  const monitoredStocks = rawMonitors.slice(0, 500);
+  return { ok: true, trades, alerts, plans, positions, rules, sectorMap, monthlyRollups, monitoredStocks };
 }
 
 function dedupePlansById(plans) {
@@ -2075,6 +2106,48 @@ function dedupePlansById(plans) {
     byId[id] = p;
   });
   return Object.keys(byId).map((k) => byId[k]);
+}
+
+/**
+ * 导入计划快照（可与监控导入同步调用）
+ * @param {object[]} plans
+ * @param {'merge'|'replace'} mode
+ * @param {{ scope?: 'active'|'all', market?: string }} options
+ */
+async function importDisciplinePlansSnapshot(plans, mode, options) {
+  const opts = options || {};
+  const scope = opts.scope === 'all' ? 'all' : 'active';
+  const market = opts.market || getActiveDisciplineMarket();
+  const m = getDisciplineMarket();
+  const incoming = (plans || [])
+    .map(sanitizeImportedPlan)
+    .filter(Boolean)
+    .filter((p) => {
+      if (scope === 'all') return true;
+      if (m && m.matchesMarket) return m.matchesMarket(p, market);
+      return true;
+    });
+
+  const state = await loadDisciplineState();
+  let next;
+  if (mode === 'replace') {
+    if (scope === 'all') {
+      next = dedupePlansById(incoming);
+    } else {
+      const other = (state.plans || []).filter((p) => {
+        if (!m || !m.matchesMarket) return false;
+        return !m.matchesMarket(p, market);
+      });
+      next = dedupePlansById(other.concat(incoming));
+    }
+  } else {
+    next = dedupePlansById((state.plans || []).concat(incoming));
+  }
+
+  const payload = {};
+  payload[DISCIPLINE_STORAGE_KEYS.plans] = next;
+  await disciplineStorageSet(payload);
+  return { ok: true, imported: incoming.length, total: next.length };
 }
 
 /**
@@ -2093,7 +2166,7 @@ async function importDisciplineLedger(file, mode) {
   const normalized = validateAndNormalizeLedgerPayload(data, file.size || text.length);
   if (!normalized.ok) return normalized;
 
-  const { trades, alerts, plans, positions, rules, sectorMap, monthlyRollups } = normalized;
+  const { trades, alerts, plans, positions, rules, sectorMap, monthlyRollups, monitoredStocks } = normalized;
   const isPro = typeof isProLicense === 'function' ? await isProLicense() : false;
 
   if (mode === 'replace' && !isPro) {
@@ -2159,7 +2232,25 @@ async function importDisciplineLedger(file, mode) {
     }
     await disciplineStorageSet(payload);
   }
-  return { ok: true, mode };
+
+  let monitorResult = null;
+  if (monitoredStocks && monitoredStocks.length && typeof window.importMonitoredStocksPayload === 'function') {
+    // 账本含监控：按相同 merge/replace 同步；全局列表用 JSON 包装
+    try {
+      const pack = JSON.stringify({
+        version: 2,
+        type: 'monitoredStocks',
+        scope: 'all',
+        stocks: monitoredStocks,
+        monitoredStocks
+      });
+      monitorResult = await window.importMonitoredStocksPayload(pack, mode, { scope: 'all' });
+    } catch (e) {
+      monitorResult = { ok: false, error: e && e.message ? e.message : String(e) };
+    }
+  }
+
+  return { ok: true, mode, monitorResult };
 }
 
 /** @returns {'merge'|'replace'|null} */
@@ -2854,7 +2945,7 @@ function renderDisciplineReview(trades, alerts, plans, options) {
         导入账本
         <input type="file" id="discipline-import-ledger" accept="application/json,.json" hidden>
       </label>
-      <span class="discipline-meta">含成交/计划/告警/规则/月度汇总；不含激活码与 API Key。Free 仅可合并导入，覆盖需 Pro。</span>
+      <span class="discipline-meta">含成交/计划/告警/规则/月度汇总/价格监控；计划与监控同步。Free 仅可合并，覆盖需 Pro。</span>
     </div>
   `;
 
@@ -2997,7 +3088,17 @@ function bindDisciplineLedgerActions() {
         return;
       }
       await refreshDisciplineUI();
-      alert(mode === 'merge' ? '已合并导入账本' : '已覆盖导入账本');
+      if (typeof updateMonitoredStocksList === 'function') updateMonitoredStocksList();
+      let msg = mode === 'merge' ? '已合并导入账本' : '已覆盖导入账本';
+      if (result.monitorResult && result.monitorResult.ok) {
+        msg += `\n监控：新增 ${result.monitorResult.added || 0} · 更新 ${result.monitorResult.updated || 0}`;
+        if (result.monitorResult.skippedQuota) {
+          msg += ` · 超额跳过 ${result.monitorResult.skippedQuota}`;
+        }
+      } else if (result.monitorResult && result.monitorResult.error) {
+        msg += `\n监控未同步：${result.monitorResult.error}`;
+      }
+      alert(msg);
     };
   }
 }
@@ -4035,6 +4136,7 @@ if (typeof window !== 'undefined') {
   window.buildPositionReevalAiPrompt = buildPositionReevalAiPrompt;
   window.buildMonthlyInterceptionReport = buildMonthlyInterceptionReport;
   window.loadDisciplineState = loadDisciplineState;
+  window.importDisciplinePlansSnapshot = importDisciplinePlansSnapshot;
 }
 
 document.addEventListener('DOMContentLoaded', initDisciplineModule);

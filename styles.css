@@ -200,6 +200,21 @@ h1 {
   color: #cbd5e1;
 }
 
+.app-footer-linkbtn {
+  border: none;
+  background: none;
+  padding: 0;
+  margin: 0;
+  color: #2563eb;
+  font: inherit;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.app-footer-linkbtn:hover {
+  text-decoration: underline;
+}
+
 h2 {
   color: #34495e;
   border-bottom: 2px solid #3498db;
@@ -254,6 +269,21 @@ details.secondary-fold {
   color: #7f8c8d;
   font-size: 0.9em;
   margin: 10px 0 14px;
+}
+
+.monitor-io-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 10px 0 12px;
+}
+
+.monitor-io-hint {
+  flex: 1 1 220px;
+  font-size: 0.8em;
+  color: #64748b;
+  line-height: 1.4;
 }
 
 #news-container, #stock-monitor:not(.secondary-fold), #discipline-container {
@@ -1940,6 +1970,31 @@ button:hover {
   color: #34495e;
   font-size: 0.9em;
   line-height: 1.55;
+}
+
+.license-pay-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 10px 0 14px;
+  align-items: center;
+}
+
+.license-pay-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: #0f766e;
+  color: #fff !important;
+  text-decoration: none;
+  font-weight: 600;
+  font-size: 0.92rem;
+}
+
+.license-pay-btn:hover {
+  background: #0d9488;
 }
 
 .license-contact-box {

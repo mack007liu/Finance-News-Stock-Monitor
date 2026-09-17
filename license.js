@@ -400,7 +400,9 @@ async function redeemLicenseCode(rawCode) {
 }
 
 const LICENSE_CONTACT_EMAIL = 'mackliu007@gmail.com';
-const LICENSE_CONTACT_WECHAT_NAME = '阿星Mack';
+/** 公开自助付款页（Gitee）；激活码发邮箱，无需加微信拿码 */
+const LICENSE_PAY_URL =
+  'https://gitee.com/mackliu007/Discipline-enforcers-US-stocks-CN-ETFs/blob/master/pay.md';
 
 function formatLicenseDate(ms) {
   if (!ms) return '';
@@ -431,7 +433,7 @@ function buildUpgradeContextBanner(ctx) {
     },
     renewal: {
       title: '续费前月报',
-      body: 'Pro 即将到期。下方「本月拦截价值」就是续费理由：门禁替你挡了多少次冲动。续费仍联系作者，新码按剩余天数叠加。'
+      body: 'Pro 即将到期。下方「本月拦截价值」就是续费理由：门禁替你挡了多少次冲动。续费仍走付款页，新码按剩余天数叠加。'
     },
     reviewLong: {
       title: '长周期复盘是 Pro 主权益',
@@ -469,28 +471,27 @@ function buildUpgradeContextBanner(ctx) {
   `;
 }
 
-function buildLicenseContactMessage(plan, extras) {
+function buildLicensePayHint(plan, extras) {
   const planLine = plan === 'year'
     ? `套餐：年付 ${LICENSE_PRICE_YEAR_LABEL}（约合 $${(79 / 12).toFixed(1)}/月）`
     : `套餐：月付 ${LICENSE_PRICE_LABEL}`;
   const extra = extras || {};
   const lines = [
-    extra.renewal ? '【续费申请】美股纪律执行器 Pro' : '【开通申请】美股纪律执行器 Pro',
+    extra.renewal ? '【续费】纪律执行器 Pro' : '【开通】纪律执行器 Pro',
     planLine,
-    `邮箱：${LICENSE_CONTACT_EMAIL}`,
-    `微信：扫码添加「${LICENSE_CONTACT_WECHAT_NAME}」`,
+    `付款页：${LICENSE_PAY_URL}`,
+    '步骤：打开付款页 → 微信扫码 → 备注「套餐 + 你的邮箱」→ 查收激活码邮件 → 下方粘贴激活',
     extra.renewal
-      ? '备注：请续费 Pro，激活码发我（剩余天数请叠加）。'
-      : '备注：请开通 Pro，激活码发我。希望附赠一次规则共创（根据我的月报调阈值）。',
+      ? '续费备注请写：续费 + 邮箱（剩余天数请叠加）。'
+      : '年付可备注希望附赠规则共创（根据月报调阈值）。',
     extra.monthReport ? '' : null,
     extra.monthReport || null,
-    '（可直接复制整段发给作者）'
+    `忘记备注邮箱时发邮件至 ${LICENSE_CONTACT_EMAIL} 并附付款截图。`
   ].filter((x) => x != null);
   return lines.join('\n');
 }
 
 function buildLicenseUpgradeModalHtml(context) {
-  const wechatQr = chrome.runtime.getURL('assets/wechat-contact.png');
   const ctx = normalizeUpgradeContext(context);
   const banner = buildUpgradeContextBanner(ctx || { reason: 'generic' });
   return `
@@ -520,29 +521,29 @@ function buildLicenseUpgradeModalHtml(context) {
           </div>
         </div>
         <div class="license-contact-box">
-          <h3 class="license-contact-title">联系作者开通</h3>
-          <p class="license-contact-lead">扫码或发邮件，复制下方模板可减少来回沟通。开通后粘贴激活码即可。</p>
+          <h3 class="license-contact-title">自助开通（无需加微信拿码）</h3>
+          <p class="license-contact-lead">打开付款页扫码即可；备注留言邮箱，激活码发到邮箱后在下方粘贴。</p>
+          <div class="license-pay-actions">
+            <a id="license-open-pay" class="license-pay-btn" href="${LICENSE_PAY_URL}" target="_blank" rel="noopener noreferrer">打开付款页</a>
+            <button type="button" id="license-copy-pay" class="license-copy-msg">复制付款链接</button>
+          </div>
           <ul class="license-contact-list">
             <li>
-              <span class="license-contact-label">邮箱</span>
-              <a href="mailto:${LICENSE_CONTACT_EMAIL}">${LICENSE_CONTACT_EMAIL}</a>
+              <span class="license-contact-label">忘记备注 / 催发码</span>
+              <a href="mailto:${LICENSE_CONTACT_EMAIL}?subject=${encodeURIComponent('纪律执行器 Pro 激活')}">${LICENSE_CONTACT_EMAIL}</a>
             </li>
           </ul>
-          <div class="license-wechat-qr-wrap">
-            <p class="license-contact-label">微信（扫码添加 · ${LICENSE_CONTACT_WECHAT_NAME}）</p>
-            <img src="${wechatQr}" alt="微信联系二维码 ${LICENSE_CONTACT_WECHAT_NAME}" class="license-wechat-qr">
-          </div>
           <div class="license-msg-template">
-            <label for="license-msg-preview">开通消息模板（可编辑后复制）</label>
-            <textarea id="license-msg-preview" rows="5">${buildLicenseContactMessage('month')}</textarea>
-            <button type="button" id="license-copy-msg" class="license-copy-msg">复制开通消息</button>
+            <label for="license-msg-preview">开通备忘（可复制到备忘录）</label>
+            <textarea id="license-msg-preview" rows="5">${buildLicensePayHint('month')}</textarea>
+            <button type="button" id="license-copy-msg" class="license-copy-msg">复制备忘</button>
             <span id="license-copy-hint" class="license-redeem-hint" hidden></span>
           </div>
         </div>
         <ol class="license-steps">
-          <li>复制模板 → 微信扫码或发邮件联系作者</li>
-          <li>收到激活码后，在下方粘贴并激活</li>
-          <li>续费同样联系；新码按剩余天数叠加（年付请备注「年付」）</li>
+          <li>点击「打开付款页」→ 微信扫码付款，备注「套餐 + 邮箱」</li>
+          <li>查收激活码邮件，在下方粘贴并激活</li>
+          <li>续费同样走付款页；新码按剩余天数叠加（年付请备注「年付」）</li>
         </ol>
         <div class="license-redeem">
           <label for="license-code-input">激活码</label>
@@ -552,7 +553,7 @@ function buildLicenseUpgradeModalHtml(context) {
           </div>
           <p id="license-redeem-hint" class="license-redeem-hint"></p>
         </div>
-        <p class="license-modal-note">离线软授权：防误改存储，非绝对 DRM。不构成投资建议。</p>
+        <p class="license-modal-note">离线软授权：防误改存储，非绝对 DRM。不构成投资建议。交流请进「社区交流」微信群（非拿码步骤）。</p>
       </div>
     </div>
   `;
@@ -597,35 +598,44 @@ async function openLicenseUpgradeModal(context) {
 
   let selectedPlan = 'month';
   const preview = document.getElementById('license-msg-preview');
-  if (preview) preview.value = buildLicenseContactMessage(selectedPlan, msgExtras);
+  if (preview) preview.value = buildLicensePayHint(selectedPlan, msgExtras);
 
   document.querySelectorAll('.license-price-card').forEach((card) => {
     card.addEventListener('click', () => {
       selectedPlan = card.getAttribute('data-plan') || 'month';
       document.querySelectorAll('.license-price-card').forEach((c) => c.classList.remove('active'));
       card.classList.add('active');
-      if (preview) preview.value = buildLicenseContactMessage(selectedPlan, msgExtras);
+      if (preview) preview.value = buildLicensePayHint(selectedPlan, msgExtras);
     });
   });
 
+  const copyPayBtn = document.getElementById('license-copy-pay');
   const copyBtn = document.getElementById('license-copy-msg');
   const copyHint = document.getElementById('license-copy-hint');
+  async function showCopyHint(ok, text) {
+    if (!copyHint) return;
+    copyHint.hidden = false;
+    copyHint.className = ok ? 'license-redeem-hint ok' : 'license-redeem-hint err';
+    copyHint.textContent = text;
+  }
+  if (copyPayBtn) {
+    copyPayBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(LICENSE_PAY_URL);
+        await showCopyHint(true, '已复制付款链接');
+      } catch (e) {
+        await showCopyHint(false, '复制失败，请手动打开付款页');
+      }
+    });
+  }
   if (copyBtn && preview) {
     copyBtn.addEventListener('click', async () => {
       try {
         await navigator.clipboard.writeText(preview.value);
-        if (copyHint) {
-          copyHint.hidden = false;
-          copyHint.className = 'license-redeem-hint ok';
-          copyHint.textContent = '已复制，可粘贴到微信或邮件';
-        }
+        await showCopyHint(true, '已复制开通备忘');
       } catch (e) {
         preview.select();
-        if (copyHint) {
-          copyHint.hidden = false;
-          copyHint.className = 'license-redeem-hint err';
-          copyHint.textContent = '复制失败，请手动全选复制';
-        }
+        await showCopyHint(false, '复制失败，请手动全选复制');
       }
     });
   }

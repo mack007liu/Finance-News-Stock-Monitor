@@ -57,12 +57,14 @@ $assetsSrc = Join-Path $root 'assets'
 $assetsDst = Join-Path $stage 'assets'
 New-Item -ItemType Directory -Path $assetsDst | Out-Null
 $wechatQr = Join-Path $assetsSrc 'wechat-contact.png'
-if (-not (Test-Path $wechatQr)) { throw 'Missing assets/wechat-contact.png' }
-Copy-Item $wechatQr (Join-Path $assetsDst 'wechat-contact.png')
+# 个人联系二维码可选（升级弹窗已改为自助付款页）；有则打入包
+if (Test-Path $wechatQr) {
+  Copy-Item $wechatQr (Join-Path $assetsDst 'wechat-contact.png')
+}
 $groupQr = Join-Path $assetsSrc 'wechat-group-qr.png'
 if (-not (Test-Path $groupQr)) { throw 'Missing assets/wechat-group-qr.png' }
 Copy-Item $groupQr (Join-Path $assetsDst 'wechat-group-qr.png')
-# 收款码已改为联系作者开通，不打入 pay-*.png
+# 收款码不在扩展包内展示；公开付款走 Gitee pay.md
 
 if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
 
@@ -88,7 +90,7 @@ if ($bad.Count -gt 0) {
   throw ("Zip contains forbidden entries: " + ($bad -join ', '))
 }
 
-$required = @('manifest.json', 'privacy.html', 'background.js', 'license.js', 'assets/wechat-contact.png')
+$required = @('manifest.json', 'privacy.html', 'background.js', 'license.js', 'assets/wechat-group-qr.png')
 foreach ($r in $required) {
   if (-not ($names | Where-Object { $_.Replace('\','/') -eq $r })) {
     throw "Zip missing required entry: $r (have: $($names -join ', '))"

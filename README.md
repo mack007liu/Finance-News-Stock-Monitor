@@ -1,39 +1,29 @@
-# 美股投资纪律监控
+# 纪律执行器（美股 / 沪深 ETF）
 
-#### 介绍
-{**以下是 Gitee 平台说明，您可以替换此简介**
-Gitee 是 OSCHINA 推出的基于 Git 的代码托管平台（同时支持 SVN）。专为开发者提供稳定、高效、安全的云端软件开发协作平台
-无论是个人、团队、或是企业，都能够用 Gitee 实现代码托管、项目管理、协作开发。企业项目请看 [https://gitee.com/enterprises](https://gitee.com/enterprises)}
+本地 **交易纪律 + 股价监控** 工作台：先计划 → 预检门禁 → 再落账。美股与沪深分市场，不混用一套规则。非券商同步，**不构成投资建议**。
 
-#### 软件架构
-软件架构说明
+## 文档（可直接分享阅读）
 
+👉 **[docs/ 文档中心](./docs/README.md)**
 
-#### 安装教程
+| 文档 | 链接 |
+|------|------|
+| 安装说明 | [docs/安装说明.md](./docs/安装说明.md) |
+| 功能与案例 | [docs/功能与案例.md](./docs/功能与案例.md) |
+| 推广软文（含图） | [docs/推广软文.md](./docs/推广软文.md) |
+| 付款说明 | [docs/付款说明.md](./docs/付款说明.md) · 根目录 [pay.md](./pay.md) |
+| 价目表 | [docs/价目表.md](./docs/价目表.md) |
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## 安装
 
-#### 使用说明
+- **国内：** 见 [安装说明](./docs/安装说明.md) · [Gitee dist](https://gitee.com/mackliu007/Discipline-enforcers-US-stocks-CN-ETFs/tree/master/dist)  
+- **Chrome 网上应用店：**（上架后填详情 URL）  
+- 打开方式：点击浏览器工具栏扩展图标（默认不接管新标签页）
 
-1.  xxxx
-2.  xxxx
-3.  xxxx
+## Pro
 
-#### 参与贡献
+扩展内「打开付款页」自助开通（备注邮箱收激活码）。详见 [付款说明](./docs/付款说明.md)。
 
-1.  Fork 本仓库
-2.  新建 Feat_xxx 分支
-3.  提交代码
-4.  新建 Pull Request
+## 隐私
 
-
-#### 特技
-
-1.  使用 Readme\_XXX.md 来支持不同的语言，例如 Readme\_en.md, Readme\_zh.md
-2.  Gitee 官方博客 [blog.gitee.com](https://blog.gitee.com)
-3.  你可以 [https://gitee.com/explore](https://gitee.com/explore) 这个地址来了解 Gitee 上的优秀开源项目
-4.  [GVP](https://gitee.com/gvp) 全称是 Gitee 最有价值开源项目，是综合评定出的优秀开源项目
-5.  Gitee 官方提供的使用手册 [https://gitee.com/help](https://gitee.com/help)
-6.  Gitee 封面人物是一档用来展示 Gitee 会员风采的栏目 [https://gitee.com/gitee-stars/](https://gitee.com/gitee-stars/)
+见 [privacy.html](./privacy.html) / [PRIVACY.md](./PRIVACY.md)。

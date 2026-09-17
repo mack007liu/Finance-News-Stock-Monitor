@@ -10,7 +10,7 @@
   <header class="app-header">
     <div class="app-header-main">
       <h1 id="app-title">纪律执行器</h1>
-      <p class="app-subtitle" id="app-subtitle">先计划 → 预检门禁 → 再落账。本地手动记账，非券商同步。</p>
+      <p class="app-subtitle" id="app-subtitle">先计划 → 预检门禁 → 再落账。本地手动记账，非券商同步。入口：工具栏扩展图标。</p>
     </div>
     <div class="app-header-actions">
       <a href="community.html" class="community-entry-btn" id="community-entry-header" target="_blank" rel="noopener noreferrer">社区交流</a>
@@ -42,11 +42,21 @@
       </label>
       <button id="add-stock">添加监控</button>
       <button id="refresh-prices" style="margin-left: 10px; background-color: #3498db;">刷新价格</button>
+      <div class="monitor-io-row" id="monitor-io-row">
+        <button type="button" id="monitor-export-btn" class="discipline-range-btn">导出计划+监控</button>
+        <label class="discipline-import-label">导入计划+监控
+          <input type="file" id="monitor-import-file" accept="application/json,.json,.csv,text/csv,text/plain,.txt" hidden>
+        </label>
+        <button type="button" id="monitor-import-paste-btn" class="discipline-range-btn">粘贴导入</button>
+        <span class="monitor-io-hint">与本市场「计划」同步导入导出；支持 JSON / CSV。账本导出也会带上全部监控。</span>
+      </div>
       <ul id="monitored-stocks"></ul>
     </details>
   </div>
   <footer class="app-footer">
     <a href="community.html" class="community-entry-btn community-entry-btn--footer" target="_blank" rel="noopener noreferrer">社区交流 · 微信群</a>
+    <span class="app-footer-sep">·</span>
+    <button type="button" id="copy-workbench-url" class="app-footer-linkbtn" title="粘贴到 Chrome「启动时打开特定网页」即可可选地把工作台当主页">复制工作台地址</button>
     <span class="app-footer-sep">·</span>
     <a href="privacy.html" target="_blank" rel="noopener noreferrer">隐私政策</a>
     <span class="app-footer-sep">·</span>
